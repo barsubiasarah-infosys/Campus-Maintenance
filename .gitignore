@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment and local data
+.env
+backend/media/
+backend/staticfiles/
+media/
+staticfiles/
+*.log
+
+# Editors and local folders
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
