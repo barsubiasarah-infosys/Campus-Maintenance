@@ -1,9 +1,25 @@
+from datetime import timedelta
+from io import BytesIO
+import random
+
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import models, transaction
+from django.utils import timezone
+from PIL import Image, ImageDraw
 
 from accounts.models import User
 from facilities.models import Building, Category, Room
+from maintenance.models import (
+    ReferenceCounter,
+    RequestAttachment,
+    ServiceRequest,
+    StatusHistory,
+    WorkLog,
+)
+from maintenance.services import create_request, set_priority, transition_request
+from notifications.models import Notification
 
 DEMO_CATEGORIES = [
     "Electrical",
@@ -109,15 +125,86 @@ DEMO_USERS = [
     },
 ]
 
+DEMO_REQUEST_SPECS = [
+    ("Flickering fluorescent tubes over front podium", "Electrical", "SCI", 0, "medium", "closed", True),
+    ("Leaking under-sink trap in prep area", "Plumbing", "SCI", 1, "high", "closed", True),
+    ("Broken armrest on student drafting stool", "Furniture", "ENG", 0, "low", "closed", False),
+    ("Projector HDMI wall plate has loose connector", "IT Equipment", "ADM", 2, "medium", "closed", True),
+    ("Sliding whiteboard track jammed on left side", "Classroom", "ENG", 1, "low", "closed", False),
+    ("Cracked floor tile near main service counter", "Building/Structure", "ADM", 0, "medium", "completed", False),
+    ("Network switch uplink port dropping packets", "IT Equipment", "ENG", 2, "urgent", "completed", False),
+    ("Low water pressure at laboratory eyewash station", "Plumbing", "SCI", 3, "urgent", "completed", False),
+    ("Study carrel power strip tripping breaker", "Electrical", "LIB", 0, "high", "completed", False),
+    ("Loose door closer on second-floor hallway door", "Building/Structure", "ADM", 3, "medium", "in_progress", False),
+    ("Ceiling fan making grinding noise during class", "Electrical", "SCI", 2, "high", "in_progress", False),
+    ("Workstation monitor power brick overheating", "IT Equipment", "ENG", 3, "medium", "in_progress", False),
+    ("Wobbly reading table leg needs reinforcement", "Furniture", "LIB", 1, "low", "in_progress", False),
+    ("Wall outlet cover plate cracked near window row", "Electrical", "ADM", 1, "medium", "assigned", False),
+    ("Air conditioning condensate drain dripping indoors", "Plumbing", "LIB", 3, "high", "assigned", False),
+    ("Instructor podium cabinet lock stuck shut", "Furniture", "SCI", 0, "medium", "assigned", False),
+    ("Ceiling acoustic panel stained and sagging", "Building/Structure", "ENG", 0, "high", "assigned", False),
+    ("Wall-mounted speaker static during playback", "IT Equipment", "LIB", 3, "low", "under_review", False),
+    ("Classroom window latch fails to lock securely", "Classroom", "SCI", 2, "medium", "under_review", False),
+    ("Loose handrail bracket on stairwell landing", "Building/Structure", "ENG", 1, "high", "under_review", False),
+    ("Signage directory frame glass has hairline crack", "Other", "ADM", 0, "low", "under_review", False),
+    ("Emergency exit sign lamp stays dim on battery check", "Electrical", "LIB", 2, "urgent", "submitted", False),
+    ("Floor drain cover missing in chemistry wash bay", "Plumbing", "SCI", 1, "high", "submitted", False),
+    ("Three lecture chairs have detached writing tablets", "Classroom", "ENG", 2, "medium", "submitted", False),
+    ("Bulletin board cork surface peeling near entrance", "Other", "LIB", 0, "low", "submitted", False),
+]
+
+KIND_BG_COLORS = {
+    RequestAttachment.Kind.EVIDENCE: (51, 65, 85),
+    RequestAttachment.Kind.BEFORE: (146, 64, 14),
+    RequestAttachment.Kind.AFTER: (22, 101, 52),
+}
+
+
+def _make_placeholder_photo(reference_no, kind, caption):
+    bg = KIND_BG_COLORS.get(kind, (71, 85, 105))
+    image = Image.new("RGB", (640, 400), color=bg)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([(16, 16), (624, 384)], outline=(255, 255, 255), width=2)
+    draw.text((36, 44), f"CampusFix {reference_no}", fill=(255, 255, 255))
+    draw.text((36, 84), f"Attachment kind: {kind.upper()}", fill=(226, 232, 240))
+    draw.text((36, 132), caption[:64], fill=(241, 245, 249))
+    buf = BytesIO()
+    image.save(buf, format="JPEG", quality=82)
+    return ContentFile(buf.getvalue(), name=f"{reference_no.lower()}_{kind}.jpg")
+
+
+def _attach_photo(request_obj, *, kind, uploaded_by, caption, at):
+    content = _make_placeholder_photo(request_obj.reference_no, kind, caption)
+    attachment = RequestAttachment.objects.create(
+        request=request_obj,
+        file=content,
+        kind=kind,
+        uploaded_by=uploaded_by,
+    )
+    RequestAttachment.objects.filter(pk=attachment.pk).update(created_at=at)
+    attachment.created_at = at
+    return attachment
+
+
+def _add_work_log(request_obj, *, technician, notes, at):
+    log = WorkLog.objects.create(
+        request=request_obj,
+        technician=technician,
+        notes=notes,
+    )
+    WorkLog.objects.filter(pk=log.pk).update(created_at=at)
+    log.created_at = at
+    return log
+
 
 class Command(BaseCommand):
-    help = "Seed demo users and master facility data for local development."
+    help = "Seed demo users, master facility data, and sample maintenance requests."
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--reset",
             action="store_true",
-            help="Reset seeded demo requests before seeding.",
+            help="Reset seeded demo requests and related records before seeding.",
         )
         parser.add_argument(
             "--force",
@@ -142,20 +229,30 @@ class Command(BaseCommand):
                 self._reset_demo_requests()
 
             categories = self._seed_categories()
-            buildings, rooms = self._seed_buildings_and_rooms()
+            buildings, rooms_by_building = self._seed_buildings_and_rooms()
             users = self._seed_users(demo_password)
-            requests_count = self._seed_requests(users, categories, buildings, rooms)
+            requests_count = self._seed_requests(
+                users, categories, buildings, rooms_by_building
+            )
 
+        total_rooms = sum(len(r) for r in rooms_by_building.values())
         self.stdout.write(
             self.style.SUCCESS(
                 f"Seed complete: {len(users)} users, {len(categories)} categories, "
-                f"{len(buildings)} buildings, {len(rooms)} rooms, {requests_count} requests."
+                f"{len(buildings)} buildings, {total_rooms} rooms, {requests_count} requests."
             )
         )
 
     def _reset_demo_requests(self):
-        # Extended in Phase 1B once demo requests are seeded.
-        return
+        for attachment in RequestAttachment.objects.all():
+            if attachment.file:
+                attachment.file.delete(save=False)
+        Notification.objects.all().delete()
+        WorkLog.objects.all().delete()
+        RequestAttachment.objects.all().delete()
+        models.QuerySet.delete(StatusHistory.objects.all())
+        ServiceRequest.objects.all().delete()
+        ReferenceCounter.objects.all().delete()
 
     def _seed_categories(self):
         categories = {}
@@ -169,7 +266,7 @@ class Command(BaseCommand):
 
     def _seed_buildings_and_rooms(self):
         buildings = {}
-        rooms = []
+        rooms_by_building = {}
         for b_spec in DEMO_BUILDINGS:
             building, _ = Building.objects.update_or_create(
                 code=b_spec["code"],
@@ -179,6 +276,7 @@ class Command(BaseCommand):
                 },
             )
             buildings[building.code] = building
+            rooms_by_building[building.code] = []
             for r_spec in b_spec["rooms"]:
                 room, _ = Room.objects.update_or_create(
                     building=building,
@@ -188,8 +286,8 @@ class Command(BaseCommand):
                         "is_active": True,
                     },
                 )
-                rooms.append(room)
-        return buildings, rooms
+                rooms_by_building[building.code].append(room)
+        return buildings, rooms_by_building
 
     def _seed_users(self, password):
         users = {}
@@ -217,6 +315,163 @@ class Command(BaseCommand):
             users[email] = user
         return users
 
-    def _seed_requests(self, users, categories, buildings, rooms):
-        # Extended in Phase 1B via maintenance.services.transition_request.
-        return 0
+    def _seed_requests(self, users, categories, buildings, rooms_by_building):
+        if ServiceRequest.objects.exists():
+            return ServiceRequest.objects.count()
+
+        rng = random.Random(20261116)
+        admin = users["admin@campusfix.test"]
+        techs = [users["tech1@campusfix.test"], users["tech2@campusfix.test"]]
+        requesters = [
+            users["requester1@campusfix.test"],
+            users["requester2@campusfix.test"],
+            users["requester3@campusfix.test"],
+        ]
+
+        now = timezone.now()
+        total = len(DEMO_REQUEST_SPECS)
+
+        status_rank = {
+            ServiceRequest.Status.SUBMITTED: 0,
+            ServiceRequest.Status.UNDER_REVIEW: 1,
+            ServiceRequest.Status.ASSIGNED: 2,
+            ServiceRequest.Status.IN_PROGRESS: 3,
+            ServiceRequest.Status.COMPLETED: 4,
+            ServiceRequest.Status.CLOSED: 5,
+        }
+
+        created_count = 0
+        for idx, spec in enumerate(DEMO_REQUEST_SPECS):
+            title, cat_name, b_code, room_idx, priority, target_status, ack_by_requester = spec
+            days_ago = 58 - int((idx / max(total - 1, 1)) * 56)
+            hours_offset = rng.randint(1, 8)
+            created_at = now - timedelta(days=days_ago, hours=hours_offset)
+
+            requester = requesters[idx % len(requesters)]
+            tech = techs[idx % len(techs)]
+            building = buildings[b_code]
+            room = rooms_by_building[b_code][room_idx]
+            category = categories[cat_name]
+
+            req = create_request(
+                requester=requester,
+                category=category,
+                building=building,
+                room=room,
+                title=title,
+                description=(
+                    f"Reported issue in {building.name} ({room.name}): {title.lower()}. "
+                    "Please inspect and repair at the earliest convenient schedule."
+                ),
+                priority=priority,
+                at=created_at,
+            )
+
+            if idx % 2 == 0:
+                _attach_photo(
+                    req,
+                    kind=RequestAttachment.Kind.EVIDENCE,
+                    uploaded_by=requester,
+                    caption=f"Initial evidence for {title}",
+                    at=created_at + timedelta(minutes=5),
+                )
+
+            target_level = status_rank[target_status]
+            step_time = created_at
+
+            if target_level >= 1:
+                step_time = step_time + timedelta(hours=rng.randint(2, 6))
+                req = transition_request(
+                    req,
+                    ServiceRequest.Status.UNDER_REVIEW,
+                    admin,
+                    note="Verified location and scope with department.",
+                    at=step_time,
+                )
+
+            if idx in (2, 10) and target_level >= 1:
+                step_time = step_time + timedelta(minutes=30)
+                req = set_priority(
+                    req,
+                    ServiceRequest.Priority.HIGH,
+                    admin,
+                    note="Elevated priority due to scheduled laboratory usage.",
+                    at=step_time,
+                )
+
+            if target_level >= 2:
+                step_time = step_time + timedelta(hours=rng.randint(2, 6))
+                req = transition_request(
+                    req,
+                    ServiceRequest.Status.ASSIGNED,
+                    admin,
+                    technician=tech,
+                    note=f"Dispatched to {tech.get_full_name()}.",
+                    at=step_time,
+                )
+
+            if target_level >= 3:
+                step_time = step_time + timedelta(hours=rng.randint(3, 10))
+                req = transition_request(
+                    req,
+                    ServiceRequest.Status.IN_PROGRESS,
+                    tech,
+                    note="Arrived on site and started inspection.",
+                    at=step_time,
+                )
+                _attach_photo(
+                    req,
+                    kind=RequestAttachment.Kind.BEFORE,
+                    uploaded_by=tech,
+                    caption=f"Condition before repair: {title}",
+                    at=step_time + timedelta(minutes=10),
+                )
+                _add_work_log(
+                    req,
+                    technician=tech,
+                    notes="Isolated affected fixture and prepared replacement parts.",
+                    at=step_time + timedelta(minutes=25),
+                )
+
+            if target_level >= 4:
+                step_time = step_time + timedelta(hours=rng.randint(4, 14))
+                _attach_photo(
+                    req,
+                    kind=RequestAttachment.Kind.AFTER,
+                    uploaded_by=tech,
+                    caption=f"Completed repair verification: {title}",
+                    at=step_time - timedelta(minutes=15),
+                )
+                _add_work_log(
+                    req,
+                    technician=tech,
+                    notes="Completed repair, tested operation, and cleaned work area.",
+                    at=step_time - timedelta(minutes=10),
+                )
+                req = transition_request(
+                    req,
+                    ServiceRequest.Status.COMPLETED,
+                    tech,
+                    completion_notes="Replaced worn component and verified normal operation.",
+                    at=step_time,
+                )
+
+            if target_level >= 5:
+                step_time = step_time + timedelta(hours=rng.randint(2, 12))
+                closer = requester if ack_by_requester else admin
+                close_note = (
+                    "Confirmed issue is resolved. Thank you."
+                    if ack_by_requester
+                    else "Verified completion during routine facility walk-through."
+                )
+                req = transition_request(
+                    req,
+                    ServiceRequest.Status.CLOSED,
+                    closer,
+                    note=close_note,
+                    at=step_time,
+                )
+
+            created_count += 1
+
+        return created_count
