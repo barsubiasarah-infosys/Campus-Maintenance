@@ -502,3 +502,39 @@ class SubresourceQueryAPITests(SubresourceSetupMixin, APITestCase):
         bad = self.client.get(f"{url}?created_before=not-a-date")
         self.assertEqual(bad.status_code, 400)
         self.assertEqual(bad.data["error"]["code"], "validation_error")
+
+    def test_created_after_and_before_boundaries_around_manila_midnight(self):
+        tz = ZoneInfo("Asia/Manila")
+        boundary_times = [
+            ("before_midnight_nov9", datetime(2026, 11, 9, 23, 59, 59, tzinfo=tz)),
+            ("exact_start_nov10", datetime(2026, 11, 10, 0, 0, 0, tzinfo=tz)),
+            ("early_morning_nov10", datetime(2026, 11, 10, 2, 30, 0, tzinfo=tz)),
+            ("end_of_nov10", datetime(2026, 11, 10, 23, 59, 59, tzinfo=tz)),
+            ("exact_start_nov11", datetime(2026, 11, 11, 0, 0, 0, tzinfo=tz)),
+        ]
+        priorities = ["low", "medium", "high", "urgent", "low"]
+        for (label, dt), prio in zip(boundary_times, priorities):
+            set_priority(self.req, prio, self.admin, note=label, at=dt)
+
+        url = f"/api/v1/requests/{self.req.id}/history/"
+        self.client.force_authenticate(user=self.admin)
+
+        # Single plain date 2026-11-10 covers 00:00:00 through 23:59:59.999999 Asia/Manila
+        day_res = self.client.get(
+            f"{url}?created_after=2026-11-10&created_before=2026-11-10"
+        )
+        self.assertEqual(day_res.status_code, 200)
+        notes = [row["note"] for row in day_res.data["results"]]
+        self.assertEqual(day_res.data["count"], 3)
+        self.assertTrue(any("exact_start_nov10" in n for n in notes))
+        self.assertTrue(any("early_morning_nov10" in n for n in notes))
+        self.assertTrue(any("end_of_nov10" in n for n in notes))
+        self.assertFalse(any("before_midnight_nov9" in n for n in notes))
+        self.assertFalse(any("exact_start_nov11" in n for n in notes))
+
+        # Full ISO datetime (aware and naive Asia/Manila) used as given
+        iso_res = self.client.get(
+            f"{url}?created_after=2026-11-10T02:30:00&created_before=2026-11-10T23:59:59%2B08:00"
+        )
+        self.assertEqual(iso_res.status_code, 200)
+        self.assertEqual(iso_res.data["count"], 2)

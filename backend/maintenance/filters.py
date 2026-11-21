@@ -13,26 +13,38 @@ def _parse_bound(value, *, end_of_day=False, field_name="date"):
     if not value:
         return None
     raw = str(value).strip()
-    dt = parse_datetime(raw)
-    if dt is not None:
-        if timezone.is_naive(dt):
-            dt = timezone.make_aware(dt, timezone.get_current_timezone())
-        return dt
+    manila_tz = timezone.get_current_timezone()
     d = parse_date(raw)
     if d is not None:
         t = time(23, 59, 59, 999999) if end_of_day else time(0, 0, 0)
-        return timezone.make_aware(datetime.combine(d, t), timezone.get_current_timezone())
+        return timezone.make_aware(datetime.combine(d, t), manila_tz)
+    dt = parse_datetime(raw)
+    if dt is not None:
+        if timezone.is_naive(dt):
+            dt = timezone.make_aware(dt, manila_tz)
+        return dt
     raise ValidationError({field_name: ["Enter a valid ISO date or datetime."]})
 
 
-class ServiceRequestFilterSet(django_filters.FilterSet):
+class CreatedRangeFilterSet(django_filters.FilterSet):
+    created_after = django_filters.CharFilter(method="filter_created_after")
+    created_before = django_filters.CharFilter(method="filter_created_before")
+
+    def filter_created_after(self, queryset, name, value):
+        dt = _parse_bound(value, end_of_day=False, field_name=name)
+        return queryset.filter(created_at__gte=dt) if dt else queryset
+
+    def filter_created_before(self, queryset, name, value):
+        dt = _parse_bound(value, end_of_day=True, field_name=name)
+        return queryset.filter(created_at__lte=dt) if dt else queryset
+
+
+class ServiceRequestFilterSet(CreatedRangeFilterSet):
     status = django_filters.ChoiceFilter(choices=ServiceRequest.Status.choices)
     priority = django_filters.ChoiceFilter(choices=ServiceRequest.Priority.choices)
     category = django_filters.NumberFilter(field_name="category_id")
     building = django_filters.NumberFilter(field_name="building_id")
     technician = django_filters.NumberFilter(field_name="technician_id")
-    created_after = django_filters.CharFilter(method="filter_created_after")
-    created_before = django_filters.CharFilter(method="filter_created_before")
 
     class Meta:
         model = ServiceRequest
@@ -45,14 +57,6 @@ class ServiceRequestFilterSet(django_filters.FilterSet):
             "created_after",
             "created_before",
         ]
-
-    def filter_created_after(self, queryset, name, value):
-        dt = _parse_bound(value, end_of_day=False, field_name=name)
-        return queryset.filter(created_at__gte=dt) if dt else queryset
-
-    def filter_created_before(self, queryset, name, value):
-        dt = _parse_bound(value, end_of_day=True, field_name=name)
-        return queryset.filter(created_at__lte=dt) if dt else queryset
 
 
 class ServiceRequestOrderingFilter(OrderingFilter):
@@ -86,19 +90,6 @@ class CreatedAtOrderingFilter(OrderingFilter):
         if "id" not in ordering and "-id" not in ordering:
             ordering.append("-id" if ordering[0].startswith("-") else "id")
         return ordering
-
-
-class CreatedRangeFilterSet(django_filters.FilterSet):
-    created_after = django_filters.CharFilter(method="filter_created_after")
-    created_before = django_filters.CharFilter(method="filter_created_before")
-
-    def filter_created_after(self, queryset, name, value):
-        dt = _parse_bound(value, end_of_day=False, field_name=name)
-        return queryset.filter(created_at__gte=dt) if dt else queryset
-
-    def filter_created_before(self, queryset, name, value):
-        dt = _parse_bound(value, end_of_day=True, field_name=name)
-        return queryset.filter(created_at__lte=dt) if dt else queryset
 
 
 class StatusHistoryFilterSet(CreatedRangeFilterSet):
