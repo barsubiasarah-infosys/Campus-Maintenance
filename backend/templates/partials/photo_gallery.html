@@ -11,7 +11,7 @@
       data-gallery-src="{{ item.file.url }}"
       data-gallery-alt="{{ item.get_kind_display|default:item.kind|default:'Attachment' }} photo"
       data-gallery-caption-text="{{ item.get_kind_display|default:item.kind|default:'Attachment' }}{% if item.created_at %} · {{ item.created_at|date:'M d, Y g:i A' }}{% endif %}"
-      class="group block w-full aspect-square bg-bg overflow-hidden text-left"
+      class="cf-focus-inset group block w-full aspect-square bg-bg overflow-hidden text-left"
     >
       <img
         src="{{ item.file.url }}"

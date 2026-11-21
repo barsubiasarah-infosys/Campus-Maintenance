@@ -51,12 +51,20 @@ Our system provides a web dashboard for maintenance administrators and an Androi
    python manage.py runserver
    ```
 
-## REST API, Health Check & Documentation
+   Then open the web dashboard at `http://127.0.0.1:8000/` (unauthenticated visitors are redirected to `http://127.0.0.1:8000/login/`).
 
-- **API Base URL:** `http://127.0.0.1:8000/api/v1/`
+## Web & API URLs
+
+- **Admin Web Dashboard:** `http://127.0.0.1:8000/` (requires an administrator session; unauthenticated requests redirect to `/login/?next=/`)
+- **Admin Web Sign-In:** `http://127.0.0.1:8000/login/` (session auth, 8-hour lifetime, cache-backed brute-force lockout via `cache_table`; sign-out is `POST /logout/`)
+- **Django Admin:** `http://127.0.0.1:8000/admin/`
 - **Interactive Swagger UI:** `http://127.0.0.1:8000/api/docs/`
 - **OpenAPI 3 Schema (Live):** `http://127.0.0.1:8000/api/schema/`
+- **REST API Base URL:** `http://127.0.0.1:8000/api/v1/`
 - **Health Check (Unauthenticated):** `http://127.0.0.1:8000/health/`
+
+### REST API Notes
+
 - **Exported Schema & Postman Files:** See [docs/api/README.md](file:///d:/capstone-workspace/campus-maintenance/docs/api/README.md) for [openapi.yaml](file:///d:/capstone-workspace/campus-maintenance/docs/api/openapi.yaml), [campusfix.postman_collection.json](file:///d:/capstone-workspace/campus-maintenance/docs/api/campusfix.postman_collection.json), and [campusfix.postman_environment.json](file:///d:/capstone-workspace/campus-maintenance/docs/api/campusfix.postman_environment.json).
 - **Authentication Header:**
   ```http
@@ -104,7 +112,7 @@ All seeded demo accounts use the password configured in `DEMO_PASSWORD` inside `
 
 | Role | Email | Notes |
 |------|-------|-------|
-| Administrator | `admin@campusfix.test` | Full access to web administration and Django admin (`/admin/`) |
+| Administrator | `admin@campusfix.test` | Sign in at `/login/` for the web dashboard (`/`) and at `/admin/` for Django admin |
 | Technician | `tech1@campusfix.test` | Electrical and Plumbing Unit |
 | Technician | `tech2@campusfix.test` | Carpentry and IT Support Unit |
 | Requester | `requester1@campusfix.test` | College of Science |
