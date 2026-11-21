@@ -1,7 +1,10 @@
 from django import forms
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 from accounts.models import User
-from facilities.models import Building, Category
+from dashboard.queries import is_last_active_admin
+from facilities.models import Building, Category, Room
 from maintenance.models import ServiceRequest
 from reports.queries import get_workload_report
 
@@ -158,3 +161,339 @@ class SetPriorityForm(forms.Form):
             }
         ),
     )
+
+
+class BuildingForm(forms.ModelForm):
+    class Meta:
+        model = Building
+        fields = ["name", "code"]
+        labels = {
+            "name": "Building name",
+            "code": "Building code",
+        }
+        help_texts = {
+            "code": "Short unique identifier stored in uppercase (for example, SCI or ENG).",
+        }
+        widgets = {
+            "name": forms.TextInput(attrs={"placeholder": "Science Hall"}),
+            "code": forms.TextInput(attrs={"placeholder": "SCI"}),
+        }
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Building name is required.")
+        qs = Building.objects.filter(name__iexact=name)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError("A building with this name already exists.")
+        return name
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip().upper()
+        if not code:
+            raise forms.ValidationError("Building code is required.")
+        qs = Building.objects.filter(code__iexact=code)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError("A building with this code already exists.")
+        return code
+
+
+class RoomForm(forms.ModelForm):
+    class Meta:
+        model = Room
+        fields = ["building", "name", "floor"]
+        labels = {
+            "building": "Building",
+            "name": "Room name",
+            "floor": "Floor (optional)",
+        }
+        widgets = {
+            "name": forms.TextInput(attrs={"placeholder": "Room 101 - Lecture Hall"}),
+            "floor": forms.TextInput(attrs={"placeholder": "1F"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["building"].queryset = Building.objects.order_by("name")
+        self.fields["building"].empty_label = "Select a building"
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Room name is required.")
+        return name
+
+    def clean_floor(self):
+        return (self.cleaned_data.get("floor") or "").strip()
+
+    def clean(self):
+        cleaned = super().clean()
+        building = cleaned.get("building")
+        name = cleaned.get("name")
+        if building and name:
+            qs = Room.objects.filter(building=building, name__iexact=name)
+            if self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                self.add_error(
+                    "name",
+                    "A room with this name already exists in the selected building.",
+                )
+        return cleaned
+
+
+class CategoryForm(forms.ModelForm):
+    class Meta:
+        model = Category
+        fields = ["name"]
+        labels = {
+            "name": "Category name",
+        }
+        widgets = {
+            "name": forms.TextInput(attrs={"placeholder": "Electrical"}),
+        }
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Category name is required.")
+        qs = Category.objects.filter(name__iexact=name)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError("A category with this name already exists.")
+        return name
+
+
+class UserFilterForm(forms.Form):
+    q = forms.CharField(
+        label="Search",
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "type": "search",
+                "placeholder": "Name or email",
+            }
+        ),
+    )
+    role = forms.ChoiceField(
+        label="Role",
+        required=False,
+        choices=[("", "All roles"), *User.Role.choices],
+    )
+    active = forms.ChoiceField(
+        label="Status",
+        required=False,
+        choices=[
+            ("", "All statuses"),
+            ("active", "Active"),
+            ("inactive", "Inactive"),
+        ],
+    )
+
+
+class UserCreateForm(forms.Form):
+    email = forms.EmailField(
+        label="Email",
+        widget=forms.EmailInput(
+            attrs={
+                "autocomplete": "off",
+                "placeholder": "user@campusfix.test",
+            }
+        ),
+    )
+    first_name = forms.CharField(
+        label="First name",
+        max_length=150,
+        widget=forms.TextInput(attrs={"placeholder": "First name"}),
+    )
+    last_name = forms.CharField(
+        label="Last name",
+        max_length=150,
+        widget=forms.TextInput(attrs={"placeholder": "Last name"}),
+    )
+    role = forms.ChoiceField(
+        label="Role",
+        choices=User.Role.choices,
+    )
+    phone = forms.CharField(
+        label="Phone (optional)",
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(attrs={"placeholder": "09171234567"}),
+    )
+    department = forms.CharField(
+        label="Department (optional)",
+        max_length=120,
+        required=False,
+        widget=forms.TextInput(attrs={"placeholder": "College or unit"}),
+    )
+    temporary_password = forms.CharField(
+        label="Temporary password",
+        strip=False,
+        help_text="Minimum 8 characters. Users can change it later in the mobile app.",
+        widget=forms.PasswordInput(
+            attrs={
+                "autocomplete": "new-password",
+                "placeholder": "Enter a temporary password",
+            }
+        ),
+    )
+
+    def clean_email(self):
+        email = User.objects.normalize_email(self.cleaned_data.get("email"))
+        if not email:
+            raise forms.ValidationError("An email address is required.")
+        if User.objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError("A user with this email address already exists.")
+        return email
+
+    def clean_first_name(self):
+        value = (self.cleaned_data.get("first_name") or "").strip()
+        if not value:
+            raise forms.ValidationError("First name is required.")
+        return value
+
+    def clean_last_name(self):
+        value = (self.cleaned_data.get("last_name") or "").strip()
+        if not value:
+            raise forms.ValidationError("Last name is required.")
+        return value
+
+    def clean_role(self):
+        role = (self.cleaned_data.get("role") or "").strip()
+        if role not in User.Role.values:
+            raise forms.ValidationError("Select a valid role.")
+        return role
+
+    def clean_phone(self):
+        return (self.cleaned_data.get("phone") or "").strip()
+
+    def clean_department(self):
+        return (self.cleaned_data.get("department") or "").strip()
+
+    def clean(self):
+        cleaned = super().clean()
+        password = cleaned.get("temporary_password")
+        if password:
+            candidate = User(
+                email=cleaned.get("email") or "",
+                first_name=cleaned.get("first_name") or "",
+                last_name=cleaned.get("last_name") or "",
+                role=cleaned.get("role") or User.Role.REQUESTER,
+            )
+            try:
+                validate_password(password, user=candidate)
+            except DjangoValidationError as exc:
+                self.add_error("temporary_password", exc)
+        return cleaned
+
+
+class UserEditForm(forms.ModelForm):
+    role = forms.ChoiceField(label="Role", choices=User.Role.choices)
+
+    class Meta:
+        model = User
+        fields = ["email", "first_name", "last_name", "role", "phone", "department"]
+        labels = {
+            "email": "Email",
+            "first_name": "First name",
+            "last_name": "Last name",
+            "role": "Role",
+            "phone": "Phone (optional)",
+            "department": "Department (optional)",
+        }
+
+    def __init__(self, *args, actor=None, **kwargs):
+        self.actor = actor
+        super().__init__(*args, **kwargs)
+        self.fields["first_name"].required = True
+        self.fields["last_name"].required = True
+
+    def clean_email(self):
+        email = User.objects.normalize_email(self.cleaned_data.get("email"))
+        if not email:
+            raise forms.ValidationError("An email address is required.")
+        qs = User.objects.filter(email__iexact=email)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError("A user with this email address already exists.")
+        return email
+
+    def clean_first_name(self):
+        value = (self.cleaned_data.get("first_name") or "").strip()
+        if not value:
+            raise forms.ValidationError("First name is required.")
+        return value
+
+    def clean_last_name(self):
+        value = (self.cleaned_data.get("last_name") or "").strip()
+        if not value:
+            raise forms.ValidationError("Last name is required.")
+        return value
+
+    def clean_role(self):
+        role = (self.cleaned_data.get("role") or "").strip()
+        if role not in User.Role.values:
+            raise forms.ValidationError("Select a valid role.")
+
+        if self.instance.pk and role != self.instance.role:
+            if is_last_active_admin(self.instance):
+                raise forms.ValidationError(
+                    "Cannot change the role of the last active administrator."
+                )
+            if self.actor is not None and self.instance.pk == self.actor.pk:
+                raise forms.ValidationError("You cannot change your own role.")
+        return role
+
+    def clean_phone(self):
+        return (self.cleaned_data.get("phone") or "").strip()
+
+    def clean_department(self):
+        return (self.cleaned_data.get("department") or "").strip()
+
+
+class SetTemporaryPasswordForm(forms.Form):
+    new_password = forms.CharField(
+        label="New temporary password",
+        strip=False,
+        help_text="Minimum 8 characters. Active mobile API tokens will be revoked immediately.",
+        widget=forms.PasswordInput(
+            attrs={
+                "autocomplete": "new-password",
+                "placeholder": "Enter a new temporary password",
+            }
+        ),
+    )
+    confirm_password = forms.CharField(
+        label="Confirm temporary password",
+        strip=False,
+        widget=forms.PasswordInput(
+            attrs={
+                "autocomplete": "new-password",
+                "placeholder": "Re-enter the temporary password",
+            }
+        ),
+    )
+
+    def __init__(self, *args, target_user=None, **kwargs):
+        self.target_user = target_user
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned = super().clean()
+        password = cleaned.get("new_password")
+        confirm = cleaned.get("confirm_password")
+        if password and confirm and password != confirm:
+            self.add_error("confirm_password", "Passwords do not match.")
+        if password:
+            try:
+                validate_password(password, user=self.target_user)
+            except DjangoValidationError as exc:
+                self.add_error("new_password", exc)
+        return cleaned

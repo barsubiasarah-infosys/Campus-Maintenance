@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% load dashboard_tags %}
+
+{% block topbar_actions %}
+<a
+  href="{% url 'dashboard:user-create' %}"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+>
+  <i data-lucide="user-plus" class="h-4 w-4" aria-hidden="true"></i>
+  <span>Add user</span>
+</a>
+{% endblock %}
+
+{% block content %}
+<section aria-label="User filters" class="bg-surface border border-border rounded-card p-4 sm:p-5">
+  <form method="get" action="{% url 'dashboard:users' %}" class="space-y-4">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {% include "partials/form_field.html" with field=filter_form.q %}
+      {% include "partials/form_field.html" with field=filter_form.role %}
+      {% include "partials/form_field.html" with field=filter_form.active %}
+    </div>
+
+    <div class="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-border">
+      <a
+        href="{% url 'dashboard:users' %}"
+        class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+      >
+        Clear
+      </a>
+      <button
+        type="submit"
+        class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        Apply
+      </button>
+    </div>
+  </form>
+</section>
+
+<section aria-label="Users list" class="bg-surface border border-border rounded-card overflow-hidden">
+  {% if page_obj.object_list %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+            <th scope="col" class="px-5 py-3">User</th>
+            <th scope="col" class="px-5 py-3">Role</th>
+            <th scope="col" class="px-5 py-3">Department</th>
+            <th scope="col" class="px-5 py-3">Status</th>
+            <th scope="col" class="px-5 py-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border text-sm">
+          {% for u in page_obj.object_list %}
+          <tr class="hover:bg-bg transition-colors duration-150">
+            <td class="px-5 py-3.5">
+              <div class="flex items-center gap-2">
+                <p class="font-medium text-ink">{{ u.get_full_name|default:u.email }}</p>
+                {% if u.pk == request.user.pk %}
+                  <span class="inline-flex items-center rounded-pill px-2 py-0.5 text-xs font-medium bg-accent-soft text-accent">
+                    You
+                  </span>
+                {% endif %}
+              </div>
+              <p class="text-xs text-muted">{{ u.email }}</p>
+            </td>
+            <td class="px-5 py-3.5 whitespace-nowrap">
+              <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium {% if u.role == 'admin' %}bg-status-in-progress-bg text-status-in-progress-text{% elif u.role == 'technician' %}bg-status-assigned-bg text-status-assigned-text{% else %}bg-status-submitted-bg text-status-submitted-text{% endif %}">
+                {{ u.get_role_display }}
+              </span>
+            </td>
+            <td class="px-5 py-3.5 text-muted">
+              <p>{{ u.department|default:"—" }}</p>
+              {% if u.phone %}
+                <p class="text-xs text-muted">{{ u.phone }}</p>
+              {% endif %}
+            </td>
+            <td class="px-5 py-3.5 whitespace-nowrap">
+              {% if u.is_active %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-completed-bg text-status-completed-text">
+                  Active
+                </span>
+              {% else %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-closed-bg text-status-closed-text">
+                  Inactive
+                </span>
+              {% endif %}
+            </td>
+            <td class="px-5 py-3.5 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-2">
+                <a
+                  href="{% url 'dashboard:user-edit' u.pk %}"
+                  class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+                >
+                  Edit
+                </a>
+                <a
+                  href="{% url 'dashboard:user-password' u.pk %}"
+                  class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+                >
+                  Set password
+                </a>
+                {% if u.pk != request.user.pk %}
+                  {% if u.is_active %}
+                    <form
+                      id="deactivate-user-{{ u.pk }}"
+                      method="post"
+                      action="{% url 'dashboard:user-toggle' u.pk %}"
+                      class="inline"
+                    >
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="deactivate">
+                      <button
+                        type="button"
+                        data-modal-open="confirm-deactivate-user-{{ u.pk }}"
+                        class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-error-text hover:bg-alert-error-bg transition-colors duration-150"
+                      >
+                        Deactivate
+                      </button>
+                    </form>
+                  {% else %}
+                    <form
+                      method="post"
+                      action="{% url 'dashboard:user-toggle' u.pk %}"
+                      class="inline"
+                    >
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="activate">
+                      <button
+                        type="submit"
+                        class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-success-text hover:bg-alert-success-bg transition-colors duration-150"
+                      >
+                        Activate
+                      </button>
+                    </form>
+                  {% endif %}
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% query_params page=None as pagination_query %}
+    <div class="px-5 pb-4">
+      {% include "partials/pagination.html" with page_obj=page_obj query_string=pagination_query %}
+    </div>
+  {% else %}
+    <div class="p-6">
+      {% if has_active_filters %}
+        {% url 'dashboard:users' as clear_users_url %}
+        {% include "partials/empty_state.html" with icon="search-x" title="No users match your filters" description="Try adjusting or clearing the search and role filters." action_url=clear_users_url action_label="Clear filters" %}
+      {% else %}
+        {% url 'dashboard:user-create' as add_user_url %}
+        {% include "partials/empty_state.html" with icon="users" title="No users found" description="Create requester, technician, or administrator accounts here." action_url=add_user_url action_label="Add user" %}
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+
+{% for u in page_obj.object_list %}
+  {% if u.pk != request.user.pk and u.is_active %}
+    {% with pk_str=u.pk|stringformat:"s" %}
+      {% include "partials/confirm_modal.html" with modal_id="confirm-deactivate-user-"|add:pk_str title="Deactivate user" message="Deactivating this account blocks login immediately and revokes all active mobile API tokens." form_id="deactivate-user-"|add:pk_str confirm_label="Deactivate" tone="danger" %}
+    {% endwith %}
+  {% endif %}
+{% endfor %}
+{% endblock %}

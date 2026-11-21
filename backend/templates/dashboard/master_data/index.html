@@ -1,0 +1,395 @@
+{% extends "base.html" %}
+
+{% block topbar_actions %}
+{% if active_tab == "buildings" %}
+  <a
+    href="{% url 'dashboard:building-create' %}"
+    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+  >
+    <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i>
+    <span>Add building</span>
+  </a>
+{% elif active_tab == "rooms" %}
+  <a
+    href="{% url 'dashboard:room-create' %}{% if selected_building_id %}?building={{ selected_building_id }}{% endif %}"
+    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+  >
+    <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i>
+    <span>Add room</span>
+  </a>
+{% else %}
+  <a
+    href="{% url 'dashboard:category-create' %}"
+    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+  >
+    <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i>
+    <span>Add category</span>
+  </a>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<nav aria-label="Master data sections" class="flex items-center gap-2 overflow-x-auto pb-1">
+  <a
+    href="{% url 'dashboard:master-data' %}?tab=buildings"
+    {% if active_tab == "buildings" %}aria-current="page"{% endif %}
+    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border text-sm whitespace-nowrap transition-colors duration-150 {% if active_tab == 'buildings' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+  >
+    <span>Buildings</span>
+    <span class="inline-flex items-center justify-center rounded-pill px-2 py-0.5 text-xs tabular-nums {% if active_tab == 'buildings' %}bg-surface text-accent{% else %}bg-bg text-muted{% endif %}">
+      {{ buildings_count }}
+    </span>
+  </a>
+
+  <a
+    href="{% url 'dashboard:master-data' %}?tab=rooms"
+    {% if active_tab == "rooms" %}aria-current="page"{% endif %}
+    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border text-sm whitespace-nowrap transition-colors duration-150 {% if active_tab == 'rooms' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+  >
+    <span>Rooms</span>
+    <span class="inline-flex items-center justify-center rounded-pill px-2 py-0.5 text-xs tabular-nums {% if active_tab == 'rooms' %}bg-surface text-accent{% else %}bg-bg text-muted{% endif %}">
+      {{ rooms_count }}
+    </span>
+  </a>
+
+  <a
+    href="{% url 'dashboard:master-data' %}?tab=categories"
+    {% if active_tab == "categories" %}aria-current="page"{% endif %}
+    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border text-sm whitespace-nowrap transition-colors duration-150 {% if active_tab == 'categories' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+  >
+    <span>Categories</span>
+    <span class="inline-flex items-center justify-center rounded-pill px-2 py-0.5 text-xs tabular-nums {% if active_tab == 'categories' %}bg-surface text-accent{% else %}bg-bg text-muted{% endif %}">
+      {{ categories_count }}
+    </span>
+  </a>
+</nav>
+
+{% if active_tab == "buildings" %}
+  <section aria-label="Buildings list" class="bg-surface border border-border rounded-card overflow-hidden">
+    {% if buildings %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+            <th scope="col" class="px-5 py-3">Name</th>
+            <th scope="col" class="px-5 py-3">Code</th>
+            <th scope="col" class="px-5 py-3">Status</th>
+            <th scope="col" class="px-5 py-3 text-right">Requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border text-sm">
+          {% for item in buildings %}
+          <tr class="hover:bg-bg transition-colors duration-150">
+            <td class="px-5 py-3.5 font-medium text-ink">{{ item.name }}</td>
+            <td class="px-5 py-3.5 text-muted whitespace-nowrap">{{ item.code }}</td>
+            <td class="px-5 py-3.5 whitespace-nowrap">
+              {% if item.is_active %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-completed-bg text-status-completed-text">
+                  Active
+                </span>
+              {% else %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-closed-bg text-status-closed-text">
+                  Inactive
+                </span>
+              {% endif %}
+            </td>
+            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.request_count }}</td>
+            <td class="px-5 py-3.5 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-2">
+                <a
+                  href="{% url 'dashboard:building-edit' item.pk %}"
+                  class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+                >
+                  Edit
+                </a>
+                {% if item.is_active %}
+                  <form
+                    id="deactivate-building-{{ item.pk }}"
+                    method="post"
+                    action="{% url 'dashboard:building-toggle' item.pk %}"
+                    class="inline"
+                  >
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="deactivate">
+                    <button
+                      type="button"
+                      data-modal-open="confirm-deactivate-building-{{ item.pk }}"
+                      class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-error-text hover:bg-alert-error-bg transition-colors duration-150"
+                    >
+                      Deactivate
+                    </button>
+                  </form>
+                {% else %}
+                  <form
+                    method="post"
+                    action="{% url 'dashboard:building-toggle' item.pk %}"
+                    class="inline"
+                  >
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="activate">
+                    <button
+                      type="submit"
+                      class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-success-text hover:bg-alert-success-bg transition-colors duration-150"
+                    >
+                      Activate
+                    </button>
+                  </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="p-6">
+        {% url 'dashboard:building-create' as add_building_url %}
+        {% include "partials/empty_state.html" with icon="building-2" title="No buildings yet" description="Add campus buildings so requesters can specify locations." action_url=add_building_url action_label="Add building" %}
+      </div>
+    {% endif %}
+  </section>
+
+  {% for item in buildings %}
+    {% if item.is_active %}
+      {% with pk_str=item.pk|stringformat:"s" %}
+        {% include "partials/confirm_modal.html" with modal_id="confirm-deactivate-building-"|add:pk_str title="Deactivate building" message="Deactivating this building hides it and its rooms from new maintenance requests. Existing requests remain intact." form_id="deactivate-building-"|add:pk_str confirm_label="Deactivate" tone="danger" %}
+      {% endwith %}
+    {% endif %}
+  {% endfor %}
+
+{% elif active_tab == "rooms" %}
+  <section aria-label="Room filter" class="bg-surface border border-border rounded-card p-4 sm:p-5">
+    <form method="get" action="{% url 'dashboard:master-data' %}" class="flex flex-wrap items-end gap-3">
+      <input type="hidden" name="tab" value="rooms">
+      <div class="space-y-1 min-w-[14rem]">
+        <label for="id_filter_building" class="block text-xs font-medium text-muted">Building</label>
+        <div class="cf-field-control">
+          <select id="id_filter_building" name="building">
+            <option value="">All buildings</option>
+            {% for bldg in buildings %}
+              <option value="{{ bldg.pk }}" {% if selected_building_id == bldg.pk|stringformat:"s" %}selected{% endif %}>
+                {{ bldg.name }} ({{ bldg.code }}){% if not bldg.is_active %} — Inactive{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <button
+        type="submit"
+        class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        Apply
+      </button>
+      {% if selected_building_id %}
+        <a
+          href="{% url 'dashboard:master-data' %}?tab=rooms"
+          class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+        >
+          Clear
+        </a>
+      {% endif %}
+    </form>
+  </section>
+
+  <section aria-label="Rooms list" class="bg-surface border border-border rounded-card overflow-hidden">
+    {% if rooms %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+            <th scope="col" class="px-5 py-3">Name</th>
+            <th scope="col" class="px-5 py-3">Building</th>
+            <th scope="col" class="px-5 py-3">Floor</th>
+            <th scope="col" class="px-5 py-3">Status</th>
+            <th scope="col" class="px-5 py-3 text-right">Requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border text-sm">
+          {% for item in rooms %}
+          <tr class="hover:bg-bg transition-colors duration-150">
+            <td class="px-5 py-3.5 font-medium text-ink">{{ item.name }}</td>
+            <td class="px-5 py-3.5 text-muted whitespace-nowrap">
+              {{ item.building.name }} ({{ item.building.code }})
+            </td>
+            <td class="px-5 py-3.5 text-muted whitespace-nowrap">
+              {% if item.floor %}{{ item.floor }}{% else %}—{% endif %}
+            </td>
+            <td class="px-5 py-3.5 whitespace-nowrap">
+              {% if item.is_active %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-completed-bg text-status-completed-text">
+                  Active
+                </span>
+              {% else %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-closed-bg text-status-closed-text">
+                  Inactive
+                </span>
+              {% endif %}
+            </td>
+            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.request_count }}</td>
+            <td class="px-5 py-3.5 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-2">
+                <a
+                  href="{% url 'dashboard:room-edit' item.pk %}"
+                  class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+                >
+                  Edit
+                </a>
+                {% if item.is_active %}
+                  <form
+                    id="deactivate-room-{{ item.pk }}"
+                    method="post"
+                    action="{% url 'dashboard:room-toggle' item.pk %}"
+                    class="inline"
+                  >
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="deactivate">
+                    {% if selected_building_id %}
+                      <input type="hidden" name="building" value="{{ selected_building_id }}">
+                    {% endif %}
+                    <button
+                      type="button"
+                      data-modal-open="confirm-deactivate-room-{{ item.pk }}"
+                      class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-error-text hover:bg-alert-error-bg transition-colors duration-150"
+                    >
+                      Deactivate
+                    </button>
+                  </form>
+                {% else %}
+                  <form
+                    method="post"
+                    action="{% url 'dashboard:room-toggle' item.pk %}"
+                    class="inline"
+                  >
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="activate">
+                    {% if selected_building_id %}
+                      <input type="hidden" name="building" value="{{ selected_building_id }}">
+                    {% endif %}
+                    <button
+                      type="submit"
+                      class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-success-text hover:bg-alert-success-bg transition-colors duration-150"
+                    >
+                      Activate
+                    </button>
+                  </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="p-6">
+        {% url 'dashboard:room-create' as add_room_url %}
+        {% include "partials/empty_state.html" with icon="door-open" title="No rooms found" description="Add rooms to a building or clear the building filter." action_url=add_room_url action_label="Add room" %}
+      </div>
+    {% endif %}
+  </section>
+
+  {% for item in rooms %}
+    {% if item.is_active %}
+      {% with pk_str=item.pk|stringformat:"s" %}
+        {% include "partials/confirm_modal.html" with modal_id="confirm-deactivate-room-"|add:pk_str title="Deactivate room" message="Deactivating this room hides it from new maintenance requests. Existing requests remain intact." form_id="deactivate-room-"|add:pk_str confirm_label="Deactivate" tone="danger" %}
+      {% endwith %}
+    {% endif %}
+  {% endfor %}
+
+{% else %}
+  <section aria-label="Categories list" class="bg-surface border border-border rounded-card overflow-hidden">
+    {% if categories %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+            <th scope="col" class="px-5 py-3">Name</th>
+            <th scope="col" class="px-5 py-3">Status</th>
+            <th scope="col" class="px-5 py-3 text-right">Requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border text-sm">
+          {% for item in categories %}
+          <tr class="hover:bg-bg transition-colors duration-150">
+            <td class="px-5 py-3.5 font-medium text-ink">{{ item.name }}</td>
+            <td class="px-5 py-3.5 whitespace-nowrap">
+              {% if item.is_active %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-completed-bg text-status-completed-text">
+                  Active
+                </span>
+              {% else %}
+                <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium bg-status-closed-bg text-status-closed-text">
+                  Inactive
+                </span>
+              {% endif %}
+            </td>
+            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.request_count }}</td>
+            <td class="px-5 py-3.5 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-2">
+                <a
+                  href="{% url 'dashboard:category-edit' item.pk %}"
+                  class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+                >
+                  Edit
+                </a>
+                {% if item.is_active %}
+                  <form
+                    id="deactivate-category-{{ item.pk }}"
+                    method="post"
+                    action="{% url 'dashboard:category-toggle' item.pk %}"
+                    class="inline"
+                  >
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="deactivate">
+                    <button
+                      type="button"
+                      data-modal-open="confirm-deactivate-category-{{ item.pk }}"
+                      class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-error-text hover:bg-alert-error-bg transition-colors duration-150"
+                    >
+                      Deactivate
+                    </button>
+                  </form>
+                {% else %}
+                  <form
+                    method="post"
+                    action="{% url 'dashboard:category-toggle' item.pk %}"
+                    class="inline"
+                  >
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="activate">
+                    <button
+                      type="submit"
+                      class="px-3 py-1.5 rounded-control border border-border bg-surface text-xs font-medium text-alert-success-text hover:bg-alert-success-bg transition-colors duration-150"
+                    >
+                      Activate
+                    </button>
+                  </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="p-6">
+        {% url 'dashboard:category-create' as add_cat_url %}
+        {% include "partials/empty_state.html" with icon="tag" title="No categories yet" description="Add maintenance categories such as Electrical, Plumbing, or IT Equipment." action_url=add_cat_url action_label="Add category" %}
+      </div>
+    {% endif %}
+  </section>
+
+  {% for item in categories %}
+    {% if item.is_active %}
+      {% with pk_str=item.pk|stringformat:"s" %}
+        {% include "partials/confirm_modal.html" with modal_id="confirm-deactivate-category-"|add:pk_str title="Deactivate category" message="Deactivating this category hides it from new maintenance requests. Existing requests remain intact." form_id="deactivate-category-"|add:pk_str confirm_label="Deactivate" tone="danger" %}
+      {% endwith %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+{% endblock %}

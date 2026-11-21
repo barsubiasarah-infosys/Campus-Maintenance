@@ -3,10 +3,17 @@ from datetime import date
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import (
+    authenticate,
+    login,
+    logout,
+    update_session_auth_hash,
+)
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
@@ -25,9 +32,16 @@ from dashboard.auth import (
 )
 from dashboard.forms import (
     AssignForm,
+    BuildingForm,
+    CategoryForm,
     NoteForm,
     RequestFilterForm,
+    RoomForm,
     SetPriorityForm,
+    SetTemporaryPasswordForm,
+    UserCreateForm,
+    UserEditForm,
+    UserFilterForm,
     WebLoginForm,
 )
 from dashboard.mixins import AdminRequiredMixin
@@ -37,11 +51,16 @@ from dashboard.queries import (
     INVALID_FILTERS_MESSAGE,
     MANILA_TZ,
     build_filtered_requests,
+    build_filtered_users,
+    get_master_data_buildings,
+    get_master_data_categories,
+    get_master_data_rooms,
     get_request_detail_queryset,
     get_status_tab_counts,
     resolve_period,
     sanitize_csv_cell,
 )
+from facilities.models import Building, Category, Room
 from maintenance.models import RequestAttachment, ServiceRequest
 from maintenance.services import (
     InvalidTransition,
@@ -62,7 +81,9 @@ from reports.queries import (
 )
 
 REQUESTS_PER_PAGE = 20
+USERS_PER_PAGE = 20
 WEB_ADMIN_ACTION_TOKENS = frozenset({"review", "assign", "set_priority", "close"})
+MASTER_DATA_TABS = ("buildings", "rooms", "categories")
 
 
 class WebLoginView(View):
@@ -772,6 +793,579 @@ class ReportsView(AdminRequiredMixin, View):
                 "has_building_data": has_building_data,
                 "by_building_chart": by_building_chart,
                 "oldest_unresolved": oldest_unresolved,
+            },
+        )
+
+
+def _master_data_url(tab: str, building_id: str = "") -> str:
+    base = reverse("dashboard:master-data")
+    if tab == "rooms" and building_id:
+        return f"{base}?tab=rooms&building={building_id}"
+    return f"{base}?tab={tab}"
+
+
+class MasterDataIndexView(AdminRequiredMixin, View):
+    template_name = "dashboard/master_data/index.html"
+
+    def get(self, request):
+        raw_tab = (request.GET.get("tab") or "buildings").strip().lower()
+        active_tab = raw_tab if raw_tab in MASTER_DATA_TABS else "buildings"
+
+        alerts = []
+        buildings = list(get_master_data_buildings())
+        categories = list(get_master_data_categories())
+        rooms_qs, selected_building_id, invalid_building = get_master_data_rooms(
+            request.GET.get("building") if active_tab == "rooms" else None
+        )
+        if invalid_building:
+            alerts.append({"level": "error", "message": INVALID_FILTERS_MESSAGE})
+        rooms = list(rooms_qs)
+        total_rooms_count = Room.objects.count() if selected_building_id else len(rooms)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Master data",
+                "active_nav": "master-data",
+                "alerts": alerts,
+                "active_tab": active_tab,
+                "buildings": buildings,
+                "rooms": rooms,
+                "categories": categories,
+                "selected_building_id": selected_building_id,
+                "buildings_count": len(buildings),
+                "rooms_count": total_rooms_count,
+                "categories_count": len(categories),
+            },
+        )
+
+
+class BuildingCreateView(AdminRequiredMixin, View):
+    template_name = "dashboard/master_data/building_form.html"
+
+    def get(self, request):
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add building",
+                "active_nav": "master-data",
+                "form": BuildingForm(),
+                "is_edit": False,
+            },
+        )
+
+    def post(self, request):
+        form = BuildingForm(request.POST)
+        if form.is_valid():
+            building = form.save()
+            messages.success(request, f'Building "{building.name}" ({building.code}) created.')
+            return redirect(_master_data_url("buildings"))
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add building",
+                "active_nav": "master-data",
+                "form": form,
+                "is_edit": False,
+            },
+        )
+
+
+class BuildingEditView(AdminRequiredMixin, View):
+    template_name = "dashboard/master_data/building_form.html"
+
+    def get(self, request, pk):
+        building = get_object_or_404(Building, pk=pk)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {building.name}",
+                "active_nav": "master-data",
+                "form": BuildingForm(instance=building),
+                "building": building,
+                "is_edit": True,
+            },
+        )
+
+    def post(self, request, pk):
+        building = get_object_or_404(Building, pk=pk)
+        form = BuildingForm(request.POST, instance=building)
+        if form.is_valid():
+            updated = form.save()
+            messages.success(request, f'Building "{updated.name}" ({updated.code}) updated.')
+            return redirect(_master_data_url("buildings"))
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {building.name}",
+                "active_nav": "master-data",
+                "form": form,
+                "building": building,
+                "is_edit": True,
+            },
+        )
+
+
+class BuildingToggleActiveView(AdminRequiredMixin, View):
+    http_method_names = ["post"]
+
+    def post(self, request, pk):
+        building = get_object_or_404(Building, pk=pk)
+        action = (request.POST.get("action") or "").strip().lower()
+        if action == "deactivate":
+            building.is_active = False
+        elif action == "activate":
+            building.is_active = True
+        else:
+            building.is_active = not building.is_active
+        building.save(update_fields=["is_active"])
+        state_word = "activated" if building.is_active else "deactivated"
+        messages.success(request, f'Building "{building.name}" {state_word}.')
+        return redirect(_master_data_url("buildings"))
+
+
+class RoomCreateView(AdminRequiredMixin, View):
+    template_name = "dashboard/master_data/room_form.html"
+
+    def get(self, request):
+        initial = {}
+        raw_building = (request.GET.get("building") or "").strip()
+        if raw_building.isdigit():
+            initial["building"] = int(raw_building)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add room",
+                "active_nav": "master-data",
+                "form": RoomForm(initial=initial),
+                "is_edit": False,
+            },
+        )
+
+    def post(self, request):
+        form = RoomForm(request.POST)
+        if form.is_valid():
+            room = form.save()
+            messages.success(
+                request, f'Room "{room.name}" in {room.building.name} created.'
+            )
+            return redirect(_master_data_url("rooms", str(room.building_id)))
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add room",
+                "active_nav": "master-data",
+                "form": form,
+                "is_edit": False,
+            },
+        )
+
+
+class RoomEditView(AdminRequiredMixin, View):
+    template_name = "dashboard/master_data/room_form.html"
+
+    def get(self, request, pk):
+        room = get_object_or_404(Room.objects.select_related("building"), pk=pk)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {room.name}",
+                "active_nav": "master-data",
+                "form": RoomForm(instance=room),
+                "room": room,
+                "is_edit": True,
+            },
+        )
+
+    def post(self, request, pk):
+        room = get_object_or_404(Room.objects.select_related("building"), pk=pk)
+        form = RoomForm(request.POST, instance=room)
+        if form.is_valid():
+            updated = form.save()
+            messages.success(request, f'Room "{updated.name}" updated.')
+            return redirect(_master_data_url("rooms", str(updated.building_id)))
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {room.name}",
+                "active_nav": "master-data",
+                "form": form,
+                "room": room,
+                "is_edit": True,
+            },
+        )
+
+
+class RoomToggleActiveView(AdminRequiredMixin, View):
+    http_method_names = ["post"]
+
+    def post(self, request, pk):
+        room = get_object_or_404(Room.objects.select_related("building"), pk=pk)
+        action = (request.POST.get("action") or "").strip().lower()
+        if action == "deactivate":
+            room.is_active = False
+        elif action == "activate":
+            room.is_active = True
+        else:
+            room.is_active = not room.is_active
+        room.save(update_fields=["is_active"])
+        state_word = "activated" if room.is_active else "deactivated"
+        messages.success(request, f'Room "{room.name}" {state_word}.')
+        building_filter = (request.POST.get("building") or "").strip()
+        return redirect(
+            _master_data_url("rooms", building_filter if building_filter.isdigit() else "")
+        )
+
+
+class CategoryCreateView(AdminRequiredMixin, View):
+    template_name = "dashboard/master_data/category_form.html"
+
+    def get(self, request):
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add category",
+                "active_nav": "master-data",
+                "form": CategoryForm(),
+                "is_edit": False,
+            },
+        )
+
+    def post(self, request):
+        form = CategoryForm(request.POST)
+        if form.is_valid():
+            category = form.save()
+            messages.success(request, f'Category "{category.name}" created.')
+            return redirect(_master_data_url("categories"))
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add category",
+                "active_nav": "master-data",
+                "form": form,
+                "is_edit": False,
+            },
+        )
+
+
+class CategoryEditView(AdminRequiredMixin, View):
+    template_name = "dashboard/master_data/category_form.html"
+
+    def get(self, request, pk):
+        category = get_object_or_404(Category, pk=pk)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {category.name}",
+                "active_nav": "master-data",
+                "form": CategoryForm(instance=category),
+                "category": category,
+                "is_edit": True,
+            },
+        )
+
+    def post(self, request, pk):
+        category = get_object_or_404(Category, pk=pk)
+        form = CategoryForm(request.POST, instance=category)
+        if form.is_valid():
+            updated = form.save()
+            messages.success(request, f'Category "{updated.name}" updated.')
+            return redirect(_master_data_url("categories"))
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {category.name}",
+                "active_nav": "master-data",
+                "form": form,
+                "category": category,
+                "is_edit": True,
+            },
+        )
+
+
+class CategoryToggleActiveView(AdminRequiredMixin, View):
+    http_method_names = ["post"]
+
+    def post(self, request, pk):
+        category = get_object_or_404(Category, pk=pk)
+        action = (request.POST.get("action") or "").strip().lower()
+        if action == "deactivate":
+            category.is_active = False
+        elif action == "activate":
+            category.is_active = True
+        else:
+            category.is_active = not category.is_active
+        category.save(update_fields=["is_active"])
+        state_word = "activated" if category.is_active else "deactivated"
+        messages.success(request, f'Category "{category.name}" {state_word}.')
+        return redirect(_master_data_url("categories"))
+
+
+class UserListView(AdminRequiredMixin, View):
+    template_name = "dashboard/users/list.html"
+
+    def get(self, request):
+        result = build_filtered_users(request.GET)
+        alerts = []
+        if result["invalid_fields"]:
+            alerts.append({"level": "error", "message": INVALID_FILTERS_MESSAGE})
+
+        paginator = Paginator(result["queryset"], USERS_PER_PAGE)
+        page_obj = paginator.get_page(request.GET.get("page"))
+
+        filter_form = UserFilterForm(
+            data={
+                "q": result["search_query"],
+                "role": result["role"],
+                "active": result["active"],
+            }
+        )
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Users",
+                "active_nav": "users",
+                "alerts": alerts,
+                "filter_form": filter_form,
+                "page_obj": page_obj,
+                "has_active_filters": result["has_active_filters"],
+            },
+        )
+
+
+class UserCreateView(AdminRequiredMixin, View):
+    template_name = "dashboard/users/form.html"
+
+    def get(self, request):
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add user",
+                "active_nav": "users",
+                "form": UserCreateForm(),
+                "is_edit": False,
+            },
+        )
+
+    def post(self, request):
+        form = UserCreateForm(request.POST)
+        if form.is_valid():
+            data = form.cleaned_data
+            user = User.objects.create_user(
+                email=data["email"],
+                password=data["temporary_password"],
+                first_name=data["first_name"],
+                last_name=data["last_name"],
+                role=data["role"],
+                phone=data["phone"],
+                department=data["department"],
+            )
+            messages.success(request, f"User {user.email} created.")
+            return redirect("dashboard:users")
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Add user",
+                "active_nav": "users",
+                "form": form,
+                "is_edit": False,
+            },
+        )
+
+
+class UserEditView(AdminRequiredMixin, View):
+    template_name = "dashboard/users/form.html"
+
+    def get(self, request, pk):
+        target_user = get_object_or_404(User, pk=pk)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {target_user.email}",
+                "active_nav": "users",
+                "form": UserEditForm(instance=target_user, actor=request.user),
+                "target_user": target_user,
+                "is_edit": True,
+                "is_self": target_user.pk == request.user.pk,
+            },
+        )
+
+    def post(self, request, pk):
+        target_user = get_object_or_404(User, pk=pk)
+        original_role = target_user.role
+        form = UserEditForm(request.POST, instance=target_user, actor=request.user)
+
+        if form.is_valid():
+            new_role = form.cleaned_data["role"]
+            with transaction.atomic():
+                locked_target = User.objects.select_for_update().get(pk=pk)
+                if new_role != original_role:
+                    if locked_target.role == User.Role.ADMIN and locked_target.is_active:
+                        other_active_admin_ids = list(
+                            User.objects.select_for_update()
+                            .filter(role=User.Role.ADMIN, is_active=True)
+                            .exclude(pk=locked_target.pk)
+                            .values_list("pk", flat=True)
+                        )
+                        if not other_active_admin_ids:
+                            form.add_error(
+                                "role",
+                                "Cannot change the role of the last active administrator.",
+                            )
+                            return render(
+                                request,
+                                self.template_name,
+                                {
+                                    "page_title": f"Edit {target_user.email}",
+                                    "active_nav": "users",
+                                    "form": form,
+                                    "target_user": target_user,
+                                    "is_edit": True,
+                                    "is_self": target_user.pk == request.user.pk,
+                                },
+                            )
+                    if locked_target.pk == request.user.pk:
+                        form.add_error("role", "You cannot change your own role.")
+                        return render(
+                            request,
+                            self.template_name,
+                            {
+                                "page_title": f"Edit {target_user.email}",
+                                "active_nav": "users",
+                                "form": form,
+                                "target_user": target_user,
+                                "is_edit": True,
+                                "is_self": True,
+                            },
+                        )
+
+                locked_target.email = form.cleaned_data["email"]
+                locked_target.first_name = form.cleaned_data["first_name"]
+                locked_target.last_name = form.cleaned_data["last_name"]
+                locked_target.role = new_role
+                locked_target.phone = form.cleaned_data["phone"]
+                locked_target.department = form.cleaned_data["department"]
+                locked_target.save()
+
+            messages.success(request, f"User {locked_target.email} updated.")
+            return redirect("dashboard:users")
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {target_user.email}",
+                "active_nav": "users",
+                "form": form,
+                "target_user": target_user,
+                "is_edit": True,
+                "is_self": target_user.pk == request.user.pk,
+            },
+        )
+
+
+class UserToggleActiveView(AdminRequiredMixin, View):
+    http_method_names = ["post"]
+
+    def post(self, request, pk):
+        action = (request.POST.get("action") or "").strip().lower()
+
+        with transaction.atomic():
+            target_user = get_object_or_404(
+                User.objects.select_for_update(), pk=pk
+            )
+            if action == "deactivate":
+                desired_active = False
+            elif action == "activate":
+                desired_active = True
+            else:
+                desired_active = not target_user.is_active
+
+            if not desired_active:
+                if target_user.role == User.Role.ADMIN and target_user.is_active:
+                    other_active_admin_ids = list(
+                        User.objects.select_for_update()
+                        .filter(role=User.Role.ADMIN, is_active=True)
+                        .exclude(pk=target_user.pk)
+                        .values_list("pk", flat=True)
+                    )
+                    if not other_active_admin_ids:
+                        messages.error(
+                            request,
+                            "Cannot deactivate the last active administrator.",
+                        )
+                        return redirect("dashboard:users")
+
+                if target_user.pk == request.user.pk:
+                    messages.error(
+                        request, "You cannot deactivate your own account."
+                    )
+                    return redirect("dashboard:users")
+
+            target_user.is_active = desired_active
+            target_user.save(update_fields=["is_active"])
+
+        state_word = "activated" if target_user.is_active else "deactivated"
+        messages.success(request, f"User {target_user.email} {state_word}.")
+        return redirect("dashboard:users")
+
+
+class UserSetPasswordView(AdminRequiredMixin, View):
+    template_name = "dashboard/users/password_form.html"
+
+    def get(self, request, pk):
+        target_user = get_object_or_404(User, pk=pk)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Set temporary password",
+                "active_nav": "users",
+                "target_user": target_user,
+                "form": SetTemporaryPasswordForm(target_user=target_user),
+            },
+        )
+
+    def post(self, request, pk):
+        target_user = get_object_or_404(User, pk=pk)
+        form = SetTemporaryPasswordForm(request.POST, target_user=target_user)
+        if form.is_valid():
+            target_user.set_password(form.cleaned_data["new_password"])
+            target_user.save(update_fields=["password"])
+            if target_user.pk == request.user.pk:
+                update_session_auth_hash(request, target_user)
+            messages.success(
+                request,
+                f"Temporary password updated for {target_user.email}. Existing mobile sessions have been signed out.",
+            )
+            return redirect("dashboard:users")
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Set temporary password",
+                "active_nav": "users",
+                "target_user": target_user,
+                "form": form,
             },
         )
 

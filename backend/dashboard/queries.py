@@ -5,6 +5,8 @@ from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from accounts.models import User
+from facilities.models import Building, Category, Room
 from maintenance.filters import (
     PRIORITY_RANK_EXPRESSION,
     ServiceRequestFilterSet,
@@ -267,3 +269,95 @@ def get_request_detail_queryset():
             ),
         ),
     )
+
+
+def get_master_data_buildings():
+    return Building.objects.annotate(
+        request_count=Count("service_requests")
+    ).order_by("name")
+
+
+def get_master_data_rooms(building_param=None):
+    qs = (
+        Room.objects.select_related("building")
+        .annotate(request_count=Count("service_requests"))
+        .order_by("building__name", "floor", "name")
+    )
+    selected_building_id = ""
+    invalid_filter = False
+
+    raw = (building_param or "").strip()
+    if raw:
+        try:
+            int_val = int(raw)
+        except (ValueError, TypeError):
+            int_val = 0
+        if 1 <= int_val <= MAX_BIGINT:
+            selected_building_id = str(int_val)
+            qs = qs.filter(building_id=int_val)
+        else:
+            invalid_filter = True
+
+    return qs, selected_building_id, invalid_filter
+
+
+def get_master_data_categories():
+    return Category.objects.annotate(
+        request_count=Count("service_requests")
+    ).order_by("name")
+
+
+def is_last_active_admin(user) -> bool:
+    if user is None or user.role != User.Role.ADMIN or not user.is_active:
+        return False
+    return not (
+        User.objects.filter(role=User.Role.ADMIN, is_active=True)
+        .exclude(pk=user.pk)
+        .exists()
+    )
+
+
+def build_filtered_users(params):
+    qs = User.objects.all().order_by("first_name", "last_name", "email")
+    invalid_fields = []
+
+    search_query = (params.get("q") or "").strip()
+    if search_query:
+        for token in search_query.split():
+            qs = qs.filter(
+                Q(first_name__icontains=token)
+                | Q(last_name__icontains=token)
+                | Q(email__icontains=token)
+            )
+
+    raw_role = (params.get("role") or "").strip()
+    role_filter = ""
+    if raw_role:
+        if raw_role in User.Role.values:
+            role_filter = raw_role
+            qs = qs.filter(role=role_filter)
+        else:
+            invalid_fields.append("role")
+
+    raw_active = (params.get("active") or "").strip().lower()
+    active_filter = ""
+    if raw_active:
+        if raw_active == "active":
+            active_filter = "active"
+            qs = qs.filter(is_active=True)
+        elif raw_active == "inactive":
+            active_filter = "inactive"
+            qs = qs.filter(is_active=False)
+        else:
+            invalid_fields.append("active")
+
+    has_active_filters = bool(search_query or role_filter or active_filter)
+
+    return {
+        "queryset": qs,
+        "search_query": search_query,
+        "role": role_filter,
+        "active": active_filter,
+        "invalid_fields": invalid_fields,
+        "has_active_filters": has_active_filters,
+    }

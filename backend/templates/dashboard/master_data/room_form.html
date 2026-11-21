@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block topbar_actions %}
+<a
+  href="{% url 'dashboard:master-data' %}?tab=rooms"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+>
+  <i data-lucide="arrow-left" class="h-4 w-4 text-muted" aria-hidden="true"></i>
+  <span>Back to rooms</span>
+</a>
+{% endblock %}
+
+{% block content %}
+<section class="max-w-xl bg-surface border border-border rounded-card p-6 space-y-6">
+  <div class="space-y-1">
+    <h2 class="text-base font-semibold text-ink">
+      {% if is_edit %}Edit room{% else %}Add room{% endif %}
+    </h2>
+    <p class="text-xs text-muted">Room names must be unique within the selected building.</p>
+  </div>
+
+  <form method="post" class="space-y-4">
+    {% csrf_token %}
+    {% include "partials/form_field.html" with field=form.building %}
+    {% include "partials/form_field.html" with field=form.name %}
+    {% include "partials/form_field.html" with field=form.floor %}
+
+    <div class="flex items-center justify-end gap-3 pt-4 border-t border-border">
+      <a
+        href="{% url 'dashboard:master-data' %}?tab=rooms"
+        class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+      >
+        Cancel
+      </a>
+      <button
+        type="submit"
+        class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        {% if is_edit %}Save changes{% else %}Create room{% endif %}
+      </button>
+    </div>
+  </form>
+</section>
+{% endblock %}
