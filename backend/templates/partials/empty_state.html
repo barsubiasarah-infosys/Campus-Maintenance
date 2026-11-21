@@ -1,0 +1,24 @@
+{# Inputs: title (str), description (optional str), icon (optional Lucide icon name, default "inbox"), action_url (optional str), action_label (optional str). #}
+<div class="flex flex-col items-center justify-center text-center py-8 px-4 space-y-3">
+  <div class="inline-flex h-11 w-11 items-center justify-center rounded-pill bg-bg border border-border text-muted">
+    <i data-lucide="{{ icon|default:'inbox' }}" class="h-5 w-5" aria-hidden="true"></i>
+  </div>
+  <div class="space-y-1 max-w-md">
+    <p class="text-base font-semibold text-ink">
+      {% if title is None %}—{% else %}{{ title }}{% endif %}
+    </p>
+    {% if description %}
+      <p class="text-sm text-muted">{{ description }}</p>
+    {% endif %}
+  </div>
+  {% if action_url and action_label %}
+    <div class="pt-1">
+      <a
+        href="{{ action_url }}"
+        class="inline-flex items-center justify-center px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        {{ action_label }}
+      </a>
+    </div>
+  {% endif %}
+</div>

@@ -1,0 +1,68 @@
+{# Inputs: attachments (iterable of RequestAttachment objects with file.url, kind, get_kind_display, uploaded_by, created_at), gallery_id (optional str, default "photo-gallery"), empty_message (optional str). #}
+{% if attachments %}
+<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+  {% for item in attachments %}
+  <figure class="bg-surface border border-border rounded-card overflow-hidden flex flex-col">
+    {% if item.file %}
+    <button
+      type="button"
+      data-gallery-preview
+      data-gallery-target="{{ gallery_id|default:'photo-gallery' }}-modal"
+      data-gallery-src="{{ item.file.url }}"
+      data-gallery-alt="{{ item.get_kind_display|default:item.kind|default:'Attachment' }} photo"
+      data-gallery-caption-text="{{ item.get_kind_display|default:item.kind|default:'Attachment' }}{% if item.created_at %} · {{ item.created_at|date:'M d, Y g:i A' }}{% endif %}"
+      class="group block w-full aspect-square bg-bg overflow-hidden text-left"
+    >
+      <img
+        src="{{ item.file.url }}"
+        alt="{{ item.get_kind_display|default:item.kind|default:'Attachment' }} photo"
+        loading="lazy"
+        class="h-full w-full object-cover group-hover:opacity-90 transition-opacity duration-150"
+      >
+    </button>
+    {% else %}
+    <div class="aspect-square bg-bg flex items-center justify-center text-xs text-muted">—</div>
+    {% endif %}
+
+    <figcaption class="p-2.5 border-t border-border flex items-center justify-between gap-2">
+      <span class="inline-flex items-center rounded-pill px-2 py-0.5 text-xs font-medium bg-status-submitted-bg text-status-submitted-text">
+        {% if item.get_kind_display %}{{ item.get_kind_display }}{% elif item.kind %}{{ item.kind }}{% else %}—{% endif %}
+      </span>
+      <span class="text-xs text-muted truncate">
+        {% if item.created_at %}{{ item.created_at|date:"M d" }}{% else %}—{% endif %}
+      </span>
+    </figcaption>
+  </figure>
+  {% endfor %}
+</div>
+
+<div
+  id="{{ gallery_id|default:'photo-gallery' }}-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-hidden="true"
+  aria-label="Attachment preview"
+  class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
+>
+  <div data-modal-backdrop class="fixed inset-0 cf-backdrop" aria-hidden="true"></div>
+  <div class="relative z-10 w-full max-w-3xl bg-surface border border-border rounded-card overflow-hidden">
+    <div class="px-4 py-3 border-b border-border flex items-center justify-between gap-4">
+      <p data-gallery-caption class="text-sm font-medium text-ink truncate"></p>
+      <button
+        type="button"
+        data-modal-close
+        data-modal-initial-focus
+        aria-label="Close photo preview"
+        class="inline-flex h-8 w-8 items-center justify-center rounded-control text-muted hover:text-ink hover:bg-bg transition-colors duration-150"
+      >
+        <i data-lucide="x" class="h-4 w-4" aria-hidden="true"></i>
+      </button>
+    </div>
+    <div class="p-4 bg-bg flex items-center justify-center max-h-[75vh] overflow-auto">
+      <img data-gallery-img src="" alt="" class="max-h-[68vh] w-auto rounded-control border border-border">
+    </div>
+  </div>
+</div>
+{% else %}
+  {% include "partials/empty_state.html" with icon="image" title=empty_message|default:"No photos uploaded" description="Evidence, before, and after photos will appear here." %}
+{% endif %}

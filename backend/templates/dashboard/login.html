@@ -1,0 +1,41 @@
+{% extends "base_minimal.html" %}
+
+{% block minimal_content %}
+<div class="space-y-6">
+  <div class="space-y-1">
+    <h1 class="text-lg font-semibold text-ink">Sign in</h1>
+    <p class="text-sm text-muted">
+      Use your administrator email and password to access CampusFix.
+    </p>
+  </div>
+
+  {% if login_error %}
+  <div
+    role="alert"
+    class="flex items-start gap-2.5 px-4 py-3 rounded-control border border-danger bg-alert-error-bg text-alert-error-text text-sm"
+  >
+    <i data-lucide="alert-circle" class="h-4 w-4 text-danger shrink-0 mt-0.5" aria-hidden="true"></i>
+    <p class="font-medium break-words">{{ login_error }}</p>
+  </div>
+  {% endif %}
+
+  <form method="post" action="{% url 'dashboard:login' %}" class="space-y-4">
+    {% csrf_token %}
+    {% if next %}
+      <input type="hidden" name="next" value="{{ next }}">
+    {% endif %}
+
+    {% include "partials/form_field.html" with field=form.email %}
+    {% include "partials/form_field.html" with field=form.password %}
+
+    <div class="pt-2">
+      <button
+        type="submit"
+        class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        Sign in
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}

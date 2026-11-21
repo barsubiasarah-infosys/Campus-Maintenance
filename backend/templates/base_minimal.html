@@ -1,0 +1,23 @@
+{% extends "base_shell.html" %}
+
+{% block title %}{% if page_title %}{{ page_title }} · CampusFix{% else %}CampusFix{% endif %}{% endblock %}
+
+{% block shell_body %}
+<main id="main-content" class="min-h-screen bg-bg text-ink flex flex-col items-center justify-center px-4 py-12">
+  <div class="w-full max-w-md space-y-6">
+    <div class="flex items-center justify-center gap-2.5">
+      <span class="inline-flex h-9 w-9 items-center justify-center rounded-control bg-accent-soft text-accent">
+        <i data-lucide="wrench" class="h-4 w-4" aria-hidden="true"></i>
+      </span>
+      <span class="text-lg font-semibold tracking-tight text-ink">CampusFix</span>
+    </div>
+
+    <section class="bg-surface border border-border rounded-card p-6 sm:p-8 space-y-6">
+      {% include "partials/flash_messages.html" %}
+      {% block minimal_content %}{% endblock %}
+    </section>
+  </div>
+</main>
+{% endblock %}
+
+{% block extra_scripts %}{% endblock %}

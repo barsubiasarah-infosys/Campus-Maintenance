@@ -1,0 +1,26 @@
+{# Inputs: label (str), value (number/str or None -> shows "—"), unit (optional suffix), subtitle (optional caption), icon (optional Lucide icon name). #}
+<article class="bg-surface border border-border rounded-card p-5 flex flex-col justify-between gap-3">
+  <div class="flex items-start justify-between gap-3">
+    <p class="text-xs font-medium text-muted">
+      {% if label is None %}—{% else %}{{ label }}{% endif %}
+    </p>
+    {% if icon %}
+      <span class="inline-flex h-8 w-8 items-center justify-center rounded-control bg-accent-soft text-accent shrink-0">
+        <i data-lucide="{{ icon }}" class="h-4 w-4" aria-hidden="true"></i>
+      </span>
+    {% endif %}
+  </div>
+
+  <div class="space-y-1">
+    <p class="text-xl font-semibold tracking-tight text-ink tabular-nums">
+      {% if value is None %}
+        —
+      {% else %}
+        {{ value }}{% if unit %}<span class="text-sm font-normal text-muted ml-1">{{ unit }}</span>{% endif %}
+      {% endif %}
+    </p>
+    {% if subtitle %}
+      <p class="text-xs text-muted">{{ subtitle }}</p>
+    {% endif %}
+  </div>
+</article>

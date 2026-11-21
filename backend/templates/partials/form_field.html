@@ -1,0 +1,40 @@
+{# Inputs: field (Django BoundField), help_text (optional override str). #}
+{% if field is not None %}
+<div class="space-y-1.5">
+  {% if field.field.widget.input_type == "checkbox" %}
+    <div class="flex items-center gap-2.5">
+      {{ field }}
+      <label for="{{ field.id_for_label }}" class="text-sm font-medium text-ink">
+        {{ field.label }}
+      </label>
+    </div>
+  {% else %}
+    <label for="{{ field.id_for_label }}" class="block text-sm font-medium text-ink">
+      {{ field.label }}
+      {% if field.field.required %}
+        <span class="text-danger" aria-hidden="true">*</span>
+      {% endif %}
+    </label>
+
+    <div class="cf-field-control{% if field.errors %} cf-has-error{% endif %}">
+      {{ field }}
+    </div>
+  {% endif %}
+
+  {% if field.errors %}
+    <ul id="{{ field.id_for_label }}-error" role="alert" class="space-y-1">
+      {% for error in field.errors %}
+        <li class="text-xs font-medium text-alert-error-text">{{ error }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+  {% if help_text or field.help_text %}
+    <p id="{{ field.id_for_label }}-help" class="text-xs text-muted">
+      {{ help_text|default:field.help_text }}
+    </p>
+  {% endif %}
+</div>
+{% else %}
+  <p class="text-sm text-muted">—</p>
+{% endif %}

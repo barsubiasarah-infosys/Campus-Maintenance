@@ -1,0 +1,41 @@
+{% extends "base_minimal.html" %}
+
+{% block minimal_content %}
+<div class="text-center space-y-4">
+  <div class="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-pill bg-alert-warning-bg border border-warning text-warning">
+    <i data-lucide="shield-alert" class="h-5 w-5" aria-hidden="true"></i>
+  </div>
+
+  <div class="space-y-2">
+    <h1 class="text-lg font-semibold text-ink">Administrator access only</h1>
+    <p class="text-sm text-muted">
+      This web dashboard is for maintenance administrators. Requesters and technicians should sign in through the CampusFix mobile app.
+    </p>
+  </div>
+
+  {% if request.user.is_authenticated %}
+  <p class="text-xs text-muted border-t border-border pt-4">
+    Signed in as <span class="font-medium text-ink">{{ request.user.email }}</span>
+  </p>
+  <form method="post" action="{% url 'dashboard:logout' %}" class="pt-1">
+    {% csrf_token %}
+    <button
+      type="submit"
+      class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+    >
+      <i data-lucide="log-out" class="h-4 w-4" aria-hidden="true"></i>
+      <span>Sign out</span>
+    </button>
+  </form>
+  {% else %}
+  <div class="pt-2">
+    <a
+      href="{% url 'dashboard:login' %}"
+      class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+    >
+      Return to sign in
+    </a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

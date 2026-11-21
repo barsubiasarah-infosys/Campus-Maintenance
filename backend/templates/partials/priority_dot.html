@@ -1,0 +1,29 @@
+{# Inputs: priority (low|medium|high|urgent or None), label (optional display override). #}
+{% if priority is None or priority == "" %}
+  <span class="text-sm text-muted">—</span>
+{% elif priority == "low" %}
+  <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink whitespace-nowrap">
+    <span class="h-2 w-2 rounded-pill bg-priority-low shrink-0" aria-hidden="true"></span>
+    <span>{{ label|default:"Low" }}</span>
+  </span>
+{% elif priority == "medium" %}
+  <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink whitespace-nowrap">
+    <span class="h-2 w-2 rounded-pill bg-priority-medium shrink-0" aria-hidden="true"></span>
+    <span>{{ label|default:"Medium" }}</span>
+  </span>
+{% elif priority == "high" %}
+  <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink whitespace-nowrap">
+    <span class="h-2 w-2 rounded-pill bg-priority-high shrink-0" aria-hidden="true"></span>
+    <span>{{ label|default:"High" }}</span>
+  </span>
+{% elif priority == "urgent" %}
+  <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink whitespace-nowrap">
+    <span class="h-2 w-2 rounded-pill bg-priority-urgent shrink-0" aria-hidden="true"></span>
+    <span>{{ label|default:"Urgent" }}</span>
+  </span>
+{% else %}
+  <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink whitespace-nowrap">
+    <span class="h-2 w-2 rounded-pill bg-priority-low shrink-0" aria-hidden="true"></span>
+    <span>{{ label|default:priority }}</span>
+  </span>
+{% endif %}

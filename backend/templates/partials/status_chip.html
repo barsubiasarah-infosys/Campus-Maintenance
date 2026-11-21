@@ -1,0 +1,32 @@
+{# Inputs: status (submitted|under_review|assigned|in_progress|completed|closed or None), label (optional display override). #}
+{% if status is None or status == "" %}
+  <span class="text-sm text-muted">—</span>
+{% elif status == "submitted" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-submitted-bg text-status-submitted-text">
+    {{ label|default:"Submitted" }}
+  </span>
+{% elif status == "under_review" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-under-review-bg text-status-under-review-text">
+    {{ label|default:"Under Review" }}
+  </span>
+{% elif status == "assigned" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-assigned-bg text-status-assigned-text">
+    {{ label|default:"Assigned" }}
+  </span>
+{% elif status == "in_progress" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-in-progress-bg text-status-in-progress-text">
+    {{ label|default:"In Progress" }}
+  </span>
+{% elif status == "completed" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-completed-bg text-status-completed-text">
+    {{ label|default:"Completed" }}
+  </span>
+{% elif status == "closed" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-closed-bg text-status-closed-text">
+    {{ label|default:"Closed" }}
+  </span>
+{% else %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-submitted-bg text-status-submitted-text">
+    {{ label|default:status }}
+  </span>
+{% endif %}

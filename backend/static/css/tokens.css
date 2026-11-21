@@ -1,0 +1,145 @@
+:root {
+  /* Core light mode colors */
+  --color-bg: #FAFAFA;
+  --color-surface: #FFFFFF;
+  --color-border: #E5E7EB;
+  --color-text: #111827;
+  --color-muted: #6B7280;
+  --color-accent: #4F46E5;
+  --color-accent-soft: #EEF2FF;
+  --color-success: #16A34A;
+  --color-warning: #D97706;
+  --color-danger: #DC2626;
+  --color-backdrop: rgba(17, 24, 39, 0.45);
+
+  /* Status chips (soft background / dark text) */
+  --status-submitted-bg: #F3F4F6;
+  --status-submitted-text: #374151;
+  --status-under-review-bg: #FEF3C7;
+  --status-under-review-text: #92400E;
+  --status-assigned-bg: #DBEAFE;
+  --status-assigned-text: #1E40AF;
+  --status-in-progress-bg: #EDE9FE;
+  --status-in-progress-text: #5B21B6;
+  --status-completed-bg: #DCFCE7;
+  --status-completed-text: #166534;
+  --status-closed-bg: #E2E8F0;
+  --status-closed-text: #334155;
+
+  /* Priority dot colors */
+  --priority-low: #6B7280;
+  --priority-medium: #2563EB;
+  --priority-high: #D97706;
+  --priority-urgent: #DC2626;
+
+  /* Accessible alert surface/text pairs (>= 4.5:1 contrast) */
+  --alert-success-bg: #DCFCE7;
+  --alert-success-text: #166534;
+  --alert-warning-bg: #FEF3C7;
+  --alert-warning-text: #92400E;
+  --alert-error-bg: #FEE2E2;
+  --alert-error-text: #991B1B;
+  --alert-info-bg: #EEF2FF;
+  --alert-info-text: #4F46E5;
+
+  /* Radii */
+  --radius-card: 12px;
+  --radius-control: 10px;
+  --radius-pill: 9999px;
+
+  /* 4/8 spacing grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Typography scale */
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+
+  /* Motion */
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+}
+
+html {
+  font-family: var(--font-sans);
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.cf-backdrop {
+  background-color: var(--color-backdrop);
+}
+
+/* Consistent styling for Django-rendered form widgets inside form_field partial */
+.cf-field-control input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+.cf-field-control select,
+.cf-field-control textarea {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  padding: 0.5625rem 0.75rem;
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.cf-field-control input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])::placeholder,
+.cf-field-control textarea::placeholder {
+  color: var(--color-muted);
+}
+
+.cf-field-control input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
+.cf-field-control select:focus,
+.cf-field-control textarea:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.cf-field-control.cf-has-error input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+.cf-field-control.cf-has-error select,
+.cf-field-control.cf-has-error textarea {
+  border-color: var(--color-danger);
+}
+
+.cf-field-control.cf-has-error input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
+.cf-field-control.cf-has-error select:focus,
+.cf-field-control.cf-has-error textarea:focus {
+  box-shadow: 0 0 0 3px var(--alert-error-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

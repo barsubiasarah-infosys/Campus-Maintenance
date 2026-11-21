@@ -1,0 +1,78 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}CampusFix{% endblock %}</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="{% static 'css/tokens.css' %}">
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          fontSize: {
+            xs: ['var(--text-xs)', { lineHeight: '1.4' }],
+            sm: ['var(--text-sm)', { lineHeight: '1.5' }],
+            base: ['var(--text-base)', { lineHeight: '1.5' }],
+            lg: ['var(--text-lg)', { lineHeight: '1.35' }],
+            xl: ['var(--text-xl)', { lineHeight: '1.25' }],
+          },
+          colors: {
+            bg: 'var(--color-bg)',
+            surface: 'var(--color-surface)',
+            border: 'var(--color-border)',
+            ink: 'var(--color-text)',
+            muted: 'var(--color-muted)',
+            accent: 'var(--color-accent)',
+            'accent-soft': 'var(--color-accent-soft)',
+            success: 'var(--color-success)',
+            warning: 'var(--color-warning)',
+            danger: 'var(--color-danger)',
+            'status-submitted-bg': 'var(--status-submitted-bg)',
+            'status-submitted-text': 'var(--status-submitted-text)',
+            'status-under-review-bg': 'var(--status-under-review-bg)',
+            'status-under-review-text': 'var(--status-under-review-text)',
+            'status-assigned-bg': 'var(--status-assigned-bg)',
+            'status-assigned-text': 'var(--status-assigned-text)',
+            'status-in-progress-bg': 'var(--status-in-progress-bg)',
+            'status-in-progress-text': 'var(--status-in-progress-text)',
+            'status-completed-bg': 'var(--status-completed-bg)',
+            'status-completed-text': 'var(--status-completed-text)',
+            'status-closed-bg': 'var(--status-closed-bg)',
+            'status-closed-text': 'var(--status-closed-text)',
+            'priority-low': 'var(--priority-low)',
+            'priority-medium': 'var(--priority-medium)',
+            'priority-high': 'var(--priority-high)',
+            'priority-urgent': 'var(--priority-urgent)',
+            'alert-success-bg': 'var(--alert-success-bg)',
+            'alert-success-text': 'var(--alert-success-text)',
+            'alert-warning-bg': 'var(--alert-warning-bg)',
+            'alert-warning-text': 'var(--alert-warning-text)',
+            'alert-error-bg': 'var(--alert-error-bg)',
+            'alert-error-text': 'var(--alert-error-text)',
+            'alert-info-bg': 'var(--alert-info-bg)',
+            'alert-info-text': 'var(--alert-info-text)',
+          },
+          borderRadius: {
+            card: 'var(--radius-card)',
+            control: 'var(--radius-control)',
+            pill: 'var(--radius-pill)',
+          },
+        },
+      },
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.475.0/dist/umd/lucide.min.js" defer></script>
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="font-sans bg-bg text-ink antialiased">
+  {% block shell_body %}{% endblock %}
+  <script src="{% static 'js/app.js' %}" defer></script>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

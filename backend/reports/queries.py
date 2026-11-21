@@ -1,4 +1,5 @@
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from django.db.models import (
     Aggregate,
@@ -9,6 +10,7 @@ from django.db.models import (
     F,
     Q,
 )
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from accounts.models import User
@@ -305,3 +307,56 @@ def get_by_building_report(*, date_from=None, date_to=None):
         )
         .order_by("-total", "name")
     )
+
+
+def get_requests_over_time(date_from=None, date_to=None):
+    manila_tz = ZoneInfo("Asia/Manila")
+    today_manila = timezone.localtime(timezone.now(), manila_tz).date()
+
+    if date_from is None and date_to is None:
+        start_dt, end_dt = parse_date_range(
+            (today_manila - timedelta(days=29)).isoformat(),
+            today_manila.isoformat(),
+        )
+    else:
+        start_dt, end_dt = parse_date_range(date_from, date_to)
+        if end_dt is None:
+            _, end_dt = parse_date_range(None, today_manila.isoformat())
+        if start_dt is None:
+            end_day = timezone.localtime(end_dt, manila_tz).date()
+            start_dt, _ = parse_date_range(
+                (end_day - timedelta(days=29)).isoformat(),
+                None,
+            )
+        if start_dt > end_dt:
+            parse_date_range(
+                timezone.localtime(start_dt, manila_tz).date().isoformat(),
+                timezone.localtime(end_dt, manila_tz).date().isoformat(),
+            )
+
+    rows = (
+        ServiceRequest.objects.filter(
+            created_at__gte=start_dt,
+            created_at__lte=end_dt,
+        )
+        .annotate(day=TruncDate("created_at", tzinfo=manila_tz))
+        .values("day")
+        .annotate(count=Count("id"))
+        .order_by("day")
+    )
+    counts_by_day = {row["day"]: row["count"] for row in rows}
+
+    start_day = timezone.localtime(start_dt, manila_tz).date()
+    end_day = timezone.localtime(end_dt, manila_tz).date()
+
+    series = []
+    current_day = start_day
+    while current_day <= end_day:
+        series.append(
+            {
+                "date": current_day.isoformat(),
+                "count": counts_by_day.get(current_day, 0),
+            }
+        )
+        current_day += timedelta(days=1)
+    return series

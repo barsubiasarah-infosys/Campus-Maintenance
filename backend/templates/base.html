@@ -1,0 +1,164 @@
+{% extends "base_shell.html" %}
+
+{% block title %}{% if page_title %}{{ page_title }} · CampusFix{% else %}CampusFix{% endif %}{% endblock %}
+
+{% block shell_body %}
+<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-control focus:bg-surface focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-ink focus:border focus:border-accent">
+  Skip to main content
+</a>
+
+<div class="min-h-screen flex bg-bg text-ink">
+  <div
+    data-sidebar-backdrop
+    class="hidden fixed inset-0 z-30 cf-backdrop lg:hidden"
+    aria-hidden="true"
+  ></div>
+
+  <aside
+    id="app-sidebar"
+    data-sidebar
+    aria-label="Sidebar navigation"
+    class="fixed inset-y-0 left-0 z-40 w-64 bg-surface border-r border-border flex flex-col transform -translate-x-full transition-transform duration-200 ease-out lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen lg:shrink-0"
+  >
+    <div class="h-16 px-5 border-b border-border flex items-center justify-between gap-3 shrink-0">
+      <a href="{% url 'dashboard:home' %}" class="inline-flex items-center gap-2.5 text-ink hover:opacity-90 transition-opacity duration-150">
+        <span class="inline-flex h-8 w-8 items-center justify-center rounded-control bg-accent-soft text-accent">
+          <i data-lucide="wrench" class="h-4 w-4" aria-hidden="true"></i>
+        </span>
+        <span class="text-base font-semibold tracking-tight text-ink">CampusFix</span>
+      </a>
+      <button
+        type="button"
+        data-sidebar-close
+        aria-label="Close navigation menu"
+        class="inline-flex h-9 w-9 items-center justify-center rounded-control text-muted hover:text-ink hover:bg-bg transition-colors duration-150 lg:hidden"
+      >
+        <i data-lucide="x" class="h-4 w-4" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <nav aria-label="Primary" class="flex-1 overflow-y-auto px-3 py-5 space-y-1">
+      <a
+        href="{% url 'dashboard:home' %}"
+        {% if active_nav == "home" %}aria-current="page"{% endif %}
+        class="flex items-center gap-3 px-3 py-2.5 rounded-control text-sm transition-colors duration-150 {% if active_nav == 'home' %}bg-accent-soft text-accent font-medium{% else %}text-muted hover:text-ink hover:bg-bg{% endif %}"
+      >
+        <i data-lucide="layout-dashboard" class="h-4 w-4 shrink-0" aria-hidden="true"></i>
+        <span>Dashboard</span>
+      </a>
+
+      <a
+        href="{% url 'dashboard:requests' %}"
+        {% if active_nav == "requests" %}aria-current="page"{% endif %}
+        class="flex items-center gap-3 px-3 py-2.5 rounded-control text-sm transition-colors duration-150 {% if active_nav == 'requests' %}bg-accent-soft text-accent font-medium{% else %}text-muted hover:text-ink hover:bg-bg{% endif %}"
+      >
+        <i data-lucide="clipboard-list" class="h-4 w-4 shrink-0" aria-hidden="true"></i>
+        <span>Requests</span>
+      </a>
+
+      <a
+        href="{% url 'dashboard:technicians' %}"
+        {% if active_nav == "technicians" %}aria-current="page"{% endif %}
+        class="flex items-center gap-3 px-3 py-2.5 rounded-control text-sm transition-colors duration-150 {% if active_nav == 'technicians' %}bg-accent-soft text-accent font-medium{% else %}text-muted hover:text-ink hover:bg-bg{% endif %}"
+      >
+        <i data-lucide="wrench" class="h-4 w-4 shrink-0" aria-hidden="true"></i>
+        <span>Technicians</span>
+      </a>
+
+      <a
+        href="{% url 'dashboard:reports' %}"
+        {% if active_nav == "reports" %}aria-current="page"{% endif %}
+        class="flex items-center gap-3 px-3 py-2.5 rounded-control text-sm transition-colors duration-150 {% if active_nav == 'reports' %}bg-accent-soft text-accent font-medium{% else %}text-muted hover:text-ink hover:bg-bg{% endif %}"
+      >
+        <i data-lucide="bar-chart-3" class="h-4 w-4 shrink-0" aria-hidden="true"></i>
+        <span>Reports</span>
+      </a>
+
+      <a
+        href="{% url 'dashboard:master-data' %}"
+        {% if active_nav == "master-data" %}aria-current="page"{% endif %}
+        class="flex items-center gap-3 px-3 py-2.5 rounded-control text-sm transition-colors duration-150 {% if active_nav == 'master-data' %}bg-accent-soft text-accent font-medium{% else %}text-muted hover:text-ink hover:bg-bg{% endif %}"
+      >
+        <i data-lucide="building-2" class="h-4 w-4 shrink-0" aria-hidden="true"></i>
+        <span>Master data</span>
+      </a>
+
+      <a
+        href="{% url 'dashboard:users' %}"
+        {% if active_nav == "users" %}aria-current="page"{% endif %}
+        class="flex items-center gap-3 px-3 py-2.5 rounded-control text-sm transition-colors duration-150 {% if active_nav == 'users' %}bg-accent-soft text-accent font-medium{% else %}text-muted hover:text-ink hover:bg-bg{% endif %}"
+      >
+        <i data-lucide="users" class="h-4 w-4 shrink-0" aria-hidden="true"></i>
+        <span>Users</span>
+      </a>
+    </nav>
+
+    <div class="p-4 border-t border-border space-y-3 shrink-0">
+      <div class="min-w-0">
+        <p class="text-sm font-medium text-ink truncate">
+          {% if request.user.is_authenticated %}
+            {{ request.user.get_full_name|default:request.user.email }}
+          {% else %}
+            —
+          {% endif %}
+        </p>
+        <p class="text-xs text-muted truncate">
+          {% if request.user.is_authenticated %}
+            {{ request.user.email }}
+          {% else %}
+            —
+          {% endif %}
+        </p>
+        <p class="text-xs text-muted mt-0.5">Administrator</p>
+      </div>
+      <form method="post" action="{% url 'dashboard:logout' %}">
+        {% csrf_token %}
+        <button
+          type="submit"
+          class="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+        >
+          <i data-lucide="log-out" class="h-4 w-4 text-muted" aria-hidden="true"></i>
+          <span>Sign out</span>
+        </button>
+      </form>
+    </div>
+  </aside>
+
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="h-16 bg-surface border-b border-border px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-20">
+      <div class="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          data-sidebar-open
+          aria-label="Open navigation menu"
+          aria-expanded="false"
+          aria-controls="app-sidebar"
+          class="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface text-ink hover:bg-bg transition-colors duration-150 lg:hidden shrink-0"
+        >
+          <i data-lucide="menu" class="h-4 w-4" aria-hidden="true"></i>
+        </button>
+        <h1 class="text-lg font-semibold text-ink truncate">
+          {% block page_title %}{{ page_title|default:"Dashboard" }}{% endblock %}
+        </h1>
+      </div>
+
+      <div class="flex items-center gap-3 shrink-0">
+        {% block topbar_actions %}{% endblock %}
+        <button
+          type="button"
+          aria-label="Notifications"
+          title="Notifications"
+          class="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface text-muted hover:text-ink hover:bg-bg transition-colors duration-150"
+        >
+          <i data-lucide="bell" class="h-4 w-4" aria-hidden="true"></i>
+        </button>
+      </div>
+    </header>
+
+    <main id="main-content" class="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      {% include "partials/flash_messages.html" %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% endblock %}

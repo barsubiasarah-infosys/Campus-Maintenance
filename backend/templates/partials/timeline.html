@@ -1,0 +1,48 @@
+{# Inputs: entries (iterable of StatusHistory objects/dicts with from_status, to_status, changed_by, note, created_at), empty_message (optional str). #}
+{% if entries %}
+<ol class="relative border-l border-border ml-2.5 space-y-5">
+  {% for entry in entries %}
+  <li class="pl-5 relative">
+    <span
+      class="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-pill bg-accent border-2 border-surface"
+      aria-hidden="true"
+    ></span>
+
+    <div class="space-y-1.5">
+      <div class="flex flex-wrap items-center gap-2">
+        {% if entry.from_status and entry.from_status != entry.to_status %}
+          {% include "partials/status_chip.html" with status=entry.from_status %}
+          <span class="text-xs text-muted" aria-hidden="true">→</span>
+          {% include "partials/status_chip.html" with status=entry.to_status %}
+        {% elif entry.from_status and entry.from_status == entry.to_status %}
+          {% include "partials/status_chip.html" with status=entry.to_status %}
+          <span class="text-xs text-muted">Updated</span>
+        {% else %}
+          {% include "partials/status_chip.html" with status=entry.to_status %}
+        {% endif %}
+      </div>
+
+      {% if entry.note %}
+        <p class="text-sm text-ink">{{ entry.note }}</p>
+      {% endif %}
+
+      <p class="text-xs text-muted">
+        {% if entry.changed_by %}
+          {{ entry.changed_by.get_full_name|default:entry.changed_by.email|default:entry.changed_by }}
+        {% else %}
+          —
+        {% endif %}
+        <span aria-hidden="true">·</span>
+        {% if entry.created_at %}
+          <time datetime="{{ entry.created_at|date:'c' }}">{{ entry.created_at|date:"M d, Y g:i A" }}</time>
+        {% else %}
+          —
+        {% endif %}
+      </p>
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+  {% include "partials/empty_state.html" with icon="history" title=empty_message|default:"No status history yet" description="Workflow transitions and priority updates will appear here." %}
+{% endif %}

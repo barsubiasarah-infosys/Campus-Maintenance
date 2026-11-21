@@ -1,0 +1,62 @@
+{# Inputs: Django messages framework context variable, plus optional alerts (list of {level, message} dicts). #}
+{% if messages or alerts %}
+<div class="space-y-2.5" aria-live="polite">
+  {% for message in messages %}
+    <div
+      data-flash-item
+      role="{% if 'error' in message.tags %}alert{% else %}status{% endif %}"
+      class="flex items-start justify-between gap-3 px-4 py-3 rounded-control border text-sm {% if 'success' in message.tags %}bg-alert-success-bg text-alert-success-text border-success{% elif 'warning' in message.tags %}bg-alert-warning-bg text-alert-warning-text border-warning{% elif 'error' in message.tags %}bg-alert-error-bg text-alert-error-text border-danger{% else %}bg-alert-info-bg text-alert-info-text border-accent{% endif %}"
+    >
+      <div class="flex items-start gap-2.5 min-w-0">
+        {% if 'success' in message.tags %}
+          <i data-lucide="check-circle-2" class="h-4 w-4 text-success shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% elif 'warning' in message.tags %}
+          <i data-lucide="alert-triangle" class="h-4 w-4 text-warning shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% elif 'error' in message.tags %}
+          <i data-lucide="alert-circle" class="h-4 w-4 text-danger shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% else %}
+          <i data-lucide="info" class="h-4 w-4 text-accent shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% endif %}
+        <p class="font-medium break-words">{{ message }}</p>
+      </div>
+      <button
+        type="button"
+        data-flash-dismiss
+        aria-label="Dismiss message"
+        class="inline-flex h-6 w-6 items-center justify-center rounded-control opacity-80 hover:opacity-100 transition-opacity duration-150 shrink-0"
+      >
+        <i data-lucide="x" class="h-3.5 w-3.5" aria-hidden="true"></i>
+      </button>
+    </div>
+  {% endfor %}
+
+  {% for alert in alerts %}
+    <div
+      data-flash-item
+      role="{% if alert.level == 'error' %}alert{% else %}status{% endif %}"
+      class="flex items-start justify-between gap-3 px-4 py-3 rounded-control border text-sm {% if alert.level == 'success' %}bg-alert-success-bg text-alert-success-text border-success{% elif alert.level == 'warning' %}bg-alert-warning-bg text-alert-warning-text border-warning{% elif alert.level == 'error' %}bg-alert-error-bg text-alert-error-text border-danger{% else %}bg-alert-info-bg text-alert-info-text border-accent{% endif %}"
+    >
+      <div class="flex items-start gap-2.5 min-w-0">
+        {% if alert.level == 'success' %}
+          <i data-lucide="check-circle-2" class="h-4 w-4 text-success shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% elif alert.level == 'warning' %}
+          <i data-lucide="alert-triangle" class="h-4 w-4 text-warning shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% elif alert.level == 'error' %}
+          <i data-lucide="alert-circle" class="h-4 w-4 text-danger shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% else %}
+          <i data-lucide="info" class="h-4 w-4 text-accent shrink-0 mt-0.5" aria-hidden="true"></i>
+        {% endif %}
+        <p class="font-medium break-words">{{ alert.message }}</p>
+      </div>
+      <button
+        type="button"
+        data-flash-dismiss
+        aria-label="Dismiss message"
+        class="inline-flex h-6 w-6 items-center justify-center rounded-control opacity-80 hover:opacity-100 transition-opacity duration-150 shrink-0"
+      >
+        <i data-lucide="x" class="h-3.5 w-3.5" aria-hidden="true"></i>
+      </button>
+    </div>
+  {% endfor %}
+</div>
+{% endif %}

@@ -9,6 +9,7 @@ urlpatterns = [
     path("health/", HealthCheckView.as_view(), name="health-check"),
     path("admin/", admin.site.urls),
     path("", include("config.api_urls")),
+    path("", include("dashboard.urls")),
 ]
 
 if settings.DEBUG:
