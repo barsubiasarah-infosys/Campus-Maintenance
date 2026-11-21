@@ -1,0 +1,116 @@
+from django.conf import settings
+from django.urls import include, path, re_path
+from drf_spectacular.utils import extend_schema
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+from rest_framework.exceptions import NotFound
+from rest_framework.permissions import AllowAny
+from rest_framework.routers import DefaultRouter
+from rest_framework.views import APIView
+
+from accounts.views import (
+    ChangePasswordView,
+    LoginView,
+    LogoutView,
+    MeView,
+    TechnicianListView,
+)
+from facilities.views import BuildingListView, CategoryListView, RoomListView
+from maintenance.views import (
+    ServiceRequestAttachmentListCreateView,
+    ServiceRequestHistoryListView,
+    ServiceRequestViewSet,
+    ServiceRequestWorkLogListCreateView,
+)
+from notifications.views import (
+    NotificationListView,
+    NotificationReadAllView,
+    NotificationReadView,
+    NotificationUnreadCountView,
+)
+
+router = DefaultRouter()
+router.register("requests", ServiceRequestViewSet, basename="service-request")
+
+
+@extend_schema(exclude=True)
+class APINotFoundView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = []
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        raise NotFound("Endpoint not found.")
+
+
+v1_urlpatterns = [
+    path("auth/login/", LoginView.as_view(), name="api-auth-login"),
+    path("auth/logout/", LogoutView.as_view(), name="api-auth-logout"),
+    path("auth/me/", MeView.as_view(), name="api-auth-me"),
+    path(
+        "auth/change-password/",
+        ChangePasswordView.as_view(),
+        name="api-auth-change-password",
+    ),
+    path("buildings/", BuildingListView.as_view(), name="api-buildings-list"),
+    path("rooms/", RoomListView.as_view(), name="api-rooms-list"),
+    path("categories/", CategoryListView.as_view(), name="api-categories-list"),
+    path("technicians/", TechnicianListView.as_view(), name="api-technicians-list"),
+    path(
+        "notifications/",
+        NotificationListView.as_view(),
+        name="api-notifications-list",
+    ),
+    path(
+        "notifications/read-all/",
+        NotificationReadAllView.as_view(),
+        name="api-notifications-read-all",
+    ),
+    path(
+        "notifications/unread-count/",
+        NotificationUnreadCountView.as_view(),
+        name="api-notifications-unread-count",
+    ),
+    path(
+        "notifications/<int:pk>/read/",
+        NotificationReadView.as_view(),
+        name="api-notifications-read",
+    ),
+    path(
+        "requests/<int:id>/history/",
+        ServiceRequestHistoryListView.as_view(),
+        name="service-request-history",
+    ),
+    path(
+        "requests/<int:id>/attachments/",
+        ServiceRequestAttachmentListCreateView.as_view(),
+        name="service-request-attachments",
+    ),
+    path(
+        "requests/<int:id>/worklogs/",
+        ServiceRequestWorkLogListCreateView.as_view(),
+        name="service-request-worklogs",
+    ),
+    path("", include(router.urls)),
+    re_path(r"^.*$", APINotFoundView.as_view(), name="api-v1-not-found"),
+]
+
+
+@extend_schema(exclude=True)
+class SchemaView(SpectacularAPIView):
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        if settings.DEBUG:
+            response["Cache-Control"] = "no-store"
+        return response
+
+
+urlpatterns = [
+    path("api/v1/", include(v1_urlpatterns)),
+    path("api/schema/", SchemaView.as_view(), name="api-schema"),
+    path(
+        "api/docs/",
+        SpectacularSwaggerView.as_view(url_name="api-schema"),
+        name="api-docs",
+    ),
+]

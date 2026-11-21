@@ -129,9 +129,23 @@ TOKEN_TTL = timedelta(days=7)
 DEMO_PASSWORD = env("DEMO_PASSWORD")
 
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "accounts.authentication.ExpiringTokenAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    "EXCEPTION_HANDLER": "config.api_exceptions.custom_exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
+    "DEFAULT_THROTTLE_CLASSES": [
+        "accounts.throttles.AuthenticatedUserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "login": "10/min",
+        "authenticated": "120/min",
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -139,4 +153,16 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "REST API for reporting, assigning, tracking, and resolving campus maintenance requests.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "TAGS": [
+        {"name": "Auth", "description": "Authentication, session profile, and password management."},
+        {"name": "Lookups", "description": "Active campus buildings, rooms, and categories."},
+        {"name": "Requests", "description": "Service requests, workflow transitions, attachments, work logs, and history."},
+        {"name": "Technicians", "description": "Technician workload summary for administrators."},
+        {"name": "Notifications", "description": "In-app user notifications and unread badge counts."},
+    ],
+    "ENUM_NAME_OVERRIDES": {
+        "ServiceRequestStatusEnum": "maintenance.models.ServiceRequest.Status",
+        "ServiceRequestPriorityEnum": "maintenance.models.ServiceRequest.Priority",
+    },
 }

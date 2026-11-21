@@ -1,16 +1,26 @@
+from pathlib import Path
+
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
+from PIL import Image, UnidentifiedImageError
 
 from maintenance.models import (
     ReferenceCounter,
     RequestAttachment,
     ServiceRequest,
     StatusHistory,
+    WorkLog,
 )
 from notifications.models import Notification
 
 User = get_user_model()
+
+MAX_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024
+MAX_ATTACHMENTS_PER_KIND = 5
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_PIL_FORMATS = {"JPEG", "PNG", "WEBP"}
+Image.MAX_IMAGE_PIXELS = 25_000_000
 
 
 class DomainError(Exception):
@@ -36,6 +46,11 @@ class NotAllowed(DomainError):
 
 class MissingRequirement(DomainError):
     default_code = "validation_error"
+    http_status = 400
+
+
+class FileInvalidError(DomainError):
+    default_code = "file_invalid"
     http_status = 400
 
 
@@ -483,3 +498,182 @@ def available_actions(request_obj, user):
         return []
 
     return []
+
+
+def update_submitted_request(request_obj, actor, **fields):
+    if request_obj is None or request_obj.pk is None:
+        raise MissingRequirement("A saved service request is required.")
+    if actor is None or not getattr(actor, "is_authenticated", False) or not actor.is_active:
+        raise NotAllowed("An active authenticated user is required.")
+
+    with transaction.atomic():
+        req = _lock_request(request_obj.pk)
+        if actor.role != User.Role.REQUESTER or req.requester_id != actor.id:
+            raise NotAllowed("Only the owning requester may edit this request.")
+        if req.status != ServiceRequest.Status.SUBMITTED:
+            raise InvalidTransition(
+                "A service request may only be edited while its status is 'submitted'."
+            )
+
+        category = fields.get("category", req.category)
+        building = fields.get("building", req.building)
+        room = fields["room"] if "room" in fields else req.room
+        priority = fields.get("priority", req.priority)
+        title = fields.get("title", req.title)
+        description = fields.get("description", req.description)
+
+        if category is None or not category.is_active:
+            raise MissingRequirement("An active category is required.")
+        if building is None or not building.is_active:
+            raise MissingRequirement("An active building is required.")
+        if room is not None:
+            if not room.is_active:
+                raise MissingRequirement("Selected room is not active.")
+            if room.building_id != building.id:
+                raise MissingRequirement(
+                    "Selected room does not belong to the selected building."
+                )
+        if priority not in ServiceRequest.Priority.values:
+            raise MissingRequirement(f"Invalid priority '{priority}'.")
+
+        clean_title = (title or "").strip()
+        clean_description = (description or "").strip()
+        if not clean_title:
+            raise MissingRequirement("Title is required.")
+        if len(clean_title) > 120:
+            raise MissingRequirement("Title must be at most 120 characters.")
+        if not clean_description:
+            raise MissingRequirement("Description is required.")
+
+        req.category = category
+        req.building = building
+        req.room = room
+        req.priority = priority
+        req.title = clean_title
+        req.description = clean_description
+        req.save()
+        return req
+
+
+def validate_attachment_file(uploaded_file):
+    if uploaded_file is None:
+        raise FileInvalidError("An image file is required.")
+
+    file_size = getattr(uploaded_file, "size", 0) or 0
+    if file_size <= 0:
+        raise FileInvalidError("Uploaded file is empty.")
+    if file_size > MAX_ATTACHMENT_SIZE_BYTES:
+        raise FileInvalidError("File size must not exceed 5 MB.")
+
+    filename = getattr(uploaded_file, "name", "") or ""
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        raise FileInvalidError(
+            "Allowed image extensions are .jpg, .jpeg, .png, and .webp."
+        )
+
+    try:
+        uploaded_file.seek(0)
+        with Image.open(uploaded_file) as img:
+            img_format = (img.format or "").upper()
+            img.verify()
+        if img_format not in ALLOWED_PIL_FORMATS:
+            raise FileInvalidError(
+                "Image content must be a valid JPEG, PNG, or WebP file."
+            )
+        uploaded_file.seek(0)
+        with Image.open(uploaded_file) as img_reload:
+            img_reload.load()
+        uploaded_file.seek(0)
+    except FileInvalidError:
+        raise
+    except (
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+        OSError,
+        SyntaxError,
+        ValueError,
+    ) as exc:
+        raise FileInvalidError("Uploaded file is not a valid image.") from exc
+
+
+def add_attachment(request_obj, *, actor, uploaded_file, kind):
+    if request_obj is None or request_obj.pk is None:
+        raise MissingRequirement("A saved service request is required.")
+    if actor is None or not getattr(actor, "is_authenticated", False) or not actor.is_active:
+        raise NotAllowed("An active authenticated user is required.")
+    if kind not in RequestAttachment.Kind.values:
+        raise FileInvalidError(
+            f"Invalid attachment kind '{kind}'. Allowed values: evidence, before, after."
+        )
+
+    validate_attachment_file(uploaded_file)
+
+    with transaction.atomic():
+        req = _lock_request(request_obj.pk)
+
+        if actor.role == User.Role.REQUESTER and req.requester_id == actor.id:
+            if kind != RequestAttachment.Kind.EVIDENCE:
+                raise NotAllowed("Requesters may only upload 'evidence' attachments.")
+            if req.status != ServiceRequest.Status.SUBMITTED:
+                raise InvalidTransition(
+                    "Evidence attachments may only be added while the request is submitted."
+                )
+        elif actor.role == User.Role.TECHNICIAN and req.technician_id == actor.id:
+            if kind not in (
+                RequestAttachment.Kind.BEFORE,
+                RequestAttachment.Kind.AFTER,
+            ):
+                raise NotAllowed(
+                    "Technicians may only upload 'before' or 'after' attachments."
+                )
+            if req.status != ServiceRequest.Status.IN_PROGRESS:
+                raise InvalidTransition(
+                    "Technician attachments may only be added while the request is in progress."
+                )
+        else:
+            raise NotAllowed(
+                "You do not have permission to upload attachments for this request."
+            )
+
+        existing_count = RequestAttachment.objects.filter(
+            request=req, kind=kind
+        ).count()
+        if existing_count >= MAX_ATTACHMENTS_PER_KIND:
+            raise FileInvalidError(
+                f"Maximum of {MAX_ATTACHMENTS_PER_KIND} '{kind}' attachments allowed per request."
+            )
+
+        return RequestAttachment.objects.create(
+            request=req,
+            file=uploaded_file,
+            kind=kind,
+            uploaded_by=actor,
+        )
+
+
+def add_worklog(request_obj, *, actor, notes):
+    if request_obj is None or request_obj.pk is None:
+        raise MissingRequirement("A saved service request is required.")
+    if actor is None or not getattr(actor, "is_authenticated", False) or not actor.is_active:
+        raise NotAllowed("An active authenticated user is required.")
+
+    clean_notes = (notes or "").strip()
+    if not clean_notes:
+        raise MissingRequirement("Work log notes are required.")
+
+    with transaction.atomic():
+        req = _lock_request(request_obj.pk)
+        if actor.role != User.Role.TECHNICIAN or req.technician_id != actor.id:
+            raise NotAllowed(
+                "Only the assigned technician may record work logs on this request."
+            )
+        if req.status != ServiceRequest.Status.IN_PROGRESS:
+            raise InvalidTransition(
+                "Work logs may only be recorded while the request is in progress."
+            )
+        return WorkLog.objects.create(
+            request=req,
+            technician=actor,
+            notes=clean_notes,
+        )

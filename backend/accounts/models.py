@@ -69,19 +69,55 @@ class User(AbstractUser):
             ),
         ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._initial_password = self.password
+        self._rehash_in_progress = False
+
+    def check_password(self, raw_password):
+        self._rehash_in_progress = True
+        try:
+            return super().check_password(raw_password)
+        finally:
+            self._rehash_in_progress = False
+
     def clean(self):
         super().clean()
         self.email = self.__class__.objects.normalize_email(self.email)
 
     def save(self, *args, **kwargs):
+        is_existing = self.pk is not None and not self._state.adding
+        update_fields = kwargs.get("update_fields")
+        password_in_scope = update_fields is None or "password" in update_fields
+        active_in_scope = update_fields is None or "is_active" in update_fields
+
+        password_changed = (
+            is_existing
+            and password_in_scope
+            and not getattr(self, "_rehash_in_progress", False)
+            and self.password != getattr(self, "_initial_password", self.password)
+        )
+        deactivated = is_existing and active_in_scope and not self.is_active
+
         self.email = self.__class__.objects.normalize_email(self.email)
         if self.role == self.Role.ADMIN:
             self.is_staff = True
             self.is_superuser = True
+            if update_fields is not None:
+                kwargs["update_fields"] = set(update_fields) | {"is_staff", "is_superuser"}
         else:
             self.is_staff = False
             self.is_superuser = False
+            if update_fields is not None:
+                kwargs["update_fields"] = set(update_fields) | {"is_staff", "is_superuser"}
+
         super().save(*args, **kwargs)
+        self._initial_password = self.password
+
+        if password_changed or deactivated:
+            from rest_framework.authtoken.models import Token
+
+            Token.objects.filter(user_id=self.pk).delete()
 
     def __str__(self):
         return self.email

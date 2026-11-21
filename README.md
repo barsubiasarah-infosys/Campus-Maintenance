@@ -19,13 +19,11 @@ Our system provides a web dashboard for maintenance administrators and an Androi
    pip install -r requirements.txt
    ```
 
-2. Create `backend/.env` from `backend/.env.example` and fill in your local PostgreSQL password and demo account password:
+2. Create `backend/.env` from `backend/.env.example` and fill in your local PostgreSQL password and demo account password (`DEMO_PASSWORD`, minimum 8 characters):
 
    ```powershell
    Copy-Item .env.example .env
    ```
-
-   Recommended `DEMO_PASSWORD` value for local testing: `CampusFix2026!`
 
 3. Run database migrations, create the database cache table, and seed demo data:
 
@@ -47,9 +45,20 @@ Our system provides a web dashboard for maintenance administrators and an Androi
    python manage.py runserver
    ```
 
+## REST API & Documentation
+
+- **API Base URL:** `http://127.0.0.1:8000/api/v1/`
+- **Interactive Swagger UI:** `http://127.0.0.1:8000/api/docs/`
+- **OpenAPI 3 Schema:** `http://127.0.0.1:8000/api/schema/`
+- **Authentication Header:**
+  ```http
+  Authorization: Token <key>
+  ```
+  Obtain a token via `POST /api/v1/auth/login/` with `{"email": "...", "password": "..."}`. Each token is valid for 7 days from creation, and logging in issues a fresh token (one active mobile session per user).
+
 ## Demo Accounts
 
-All seeded demo accounts use the password configured in `DEMO_PASSWORD` inside `backend/.env` (for example, `CampusFix2026!`):
+All seeded demo accounts use the password configured in `DEMO_PASSWORD` inside `backend/.env`:
 
 | Role | Email | Notes |
 |------|-------|-------|
