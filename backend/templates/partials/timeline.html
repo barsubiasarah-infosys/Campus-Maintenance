@@ -16,7 +16,7 @@
           {% include "partials/status_chip.html" with status=entry.to_status %}
         {% elif entry.from_status and entry.from_status == entry.to_status %}
           {% include "partials/status_chip.html" with status=entry.to_status %}
-          <span class="text-xs text-muted">Updated</span>
+          <span class="text-xs font-medium text-ink">Priority changed</span>
         {% else %}
           {% include "partials/status_chip.html" with status=entry.to_status %}
         {% endif %}

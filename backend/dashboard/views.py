@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.core.paginator import Paginator
 from django.http import HttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
@@ -25,17 +25,32 @@ from dashboard.auth import (
     normalize_email,
     record_login_failure,
 )
-from dashboard.forms import RequestFilterForm, WebLoginForm
+from dashboard.forms import (
+    AssignForm,
+    NoteForm,
+    RequestFilterForm,
+    SetPriorityForm,
+    WebLoginForm,
+)
 from dashboard.mixins import AdminRequiredMixin
 from dashboard.queries import (
     CSV_EXPORT_LIMIT,
     INVALID_FILTERS_MESSAGE,
     build_filtered_requests,
+    get_request_detail_queryset,
     get_status_tab_counts,
     sanitize_csv_cell,
 )
 from maintenance.filters import parse_date_range
-from maintenance.models import ServiceRequest
+from maintenance.models import RequestAttachment, ServiceRequest
+from maintenance.services import (
+    InvalidTransition,
+    MissingRequirement,
+    NotAllowed,
+    available_actions,
+    set_priority,
+    transition_request,
+)
 from reports.queries import (
     get_by_category_report,
     get_requests_over_time,
@@ -47,6 +62,7 @@ from reports.queries import (
 INVALID_DATE_RANGE_MESSAGE = "Please enter a valid date range."
 MANILA_TZ = ZoneInfo("Asia/Manila")
 REQUESTS_PER_PAGE = 20
+WEB_ADMIN_ACTION_TOKENS = frozenset({"review", "assign", "set_priority", "close"})
 
 
 class WebLoginView(View):
@@ -377,6 +393,174 @@ class RequestListView(AdminRequiredMixin, View):
                 "has_any_requests": has_any_requests,
             },
         )
+
+
+class RequestDetailView(AdminRequiredMixin, View):
+    template_name = "dashboard/requests/detail.html"
+
+    def get(self, request, pk):
+        req = get_object_or_404(get_request_detail_queryset(), pk=pk)
+
+        all_actions = available_actions(req, request.user)
+        web_actions = [a for a in all_actions if a in WEB_ADMIN_ACTION_TOKENS]
+
+        all_attachments = list(req.attachments.all())
+        evidence_attachments = [
+            a for a in all_attachments if a.kind == RequestAttachment.Kind.EVIDENCE
+        ]
+        before_attachments = [
+            a for a in all_attachments if a.kind == RequestAttachment.Kind.BEFORE
+        ]
+        after_attachments = [
+            a for a in all_attachments if a.kind == RequestAttachment.Kind.AFTER
+        ]
+
+        review_form = (
+            NoteForm(auto_id="id_review_%s") if "review" in web_actions else None
+        )
+        assign_form = (
+            AssignForm(initial={"priority": req.priority}, auto_id="id_assign_%s")
+            if "assign" in web_actions
+            else None
+        )
+        priority_form = (
+            SetPriorityForm(
+                initial={"priority": req.priority}, auto_id="id_priority_%s"
+            )
+            if "set_priority" in web_actions
+            else None
+        )
+        close_form = (
+            NoteForm(auto_id="id_close_%s") if "close" in web_actions else None
+        )
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": req.reference_no,
+                "active_nav": "requests",
+                "req": req,
+                "web_actions": web_actions,
+                "evidence_attachments": evidence_attachments,
+                "before_attachments": before_attachments,
+                "after_attachments": after_attachments,
+                "status_history": list(req.status_history.all()),
+                "work_logs": list(req.work_logs.all()),
+                "review_form": review_form,
+                "assign_form": assign_form,
+                "priority_form": priority_form,
+                "close_form": close_form,
+            },
+        )
+
+
+class _BaseRequestActionView(AdminRequiredMixin, View):
+    http_method_names = ["post"]
+
+    def _get_request_obj(self, pk):
+        return get_object_or_404(ServiceRequest, pk=pk)
+
+    def _redirect_detail(self, pk):
+        return redirect("dashboard:request-detail", pk=pk)
+
+
+class RequestReviewActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        form = NoteForm(request.POST)
+        note = form.cleaned_data.get("note", "") if form.is_valid() else ""
+        try:
+            transition_request(
+                req,
+                ServiceRequest.Status.UNDER_REVIEW,
+                request.user,
+                note=note,
+            )
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(
+                request, f"Request {req.reference_no} is now under review."
+            )
+        return self._redirect_detail(pk)
+
+
+class RequestAssignActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        form = AssignForm(request.POST)
+        if form.is_valid():
+            technician = form.cleaned_data["technician"]
+            priority = form.cleaned_data.get("priority") or None
+            note = form.cleaned_data.get("note", "")
+        else:
+            technician = (request.POST.get("technician") or "").strip() or None
+            priority = (request.POST.get("priority") or "").strip() or None
+            note = request.POST.get("note", "")
+
+        try:
+            updated = transition_request(
+                req,
+                ServiceRequest.Status.ASSIGNED,
+                request.user,
+                note=note,
+                technician=technician,
+                priority=priority,
+            )
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            tech_name = (
+                updated.technician.get_full_name() or updated.technician.email
+            )
+            messages.success(
+                request,
+                f"Request {updated.reference_no} has been assigned to {tech_name}.",
+            )
+        return self._redirect_detail(pk)
+
+
+class RequestSetPriorityActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        form = SetPriorityForm(request.POST)
+        if form.is_valid():
+            priority = form.cleaned_data["priority"]
+            note = form.cleaned_data.get("note", "")
+        else:
+            priority = (request.POST.get("priority") or "").strip()
+            note = request.POST.get("note", "")
+
+        try:
+            updated = set_priority(req, priority, request.user, note=note)
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(
+                request,
+                f"Priority updated to {updated.get_priority_display()}.",
+            )
+        return self._redirect_detail(pk)
+
+
+class RequestCloseActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        form = NoteForm(request.POST)
+        note = form.cleaned_data.get("note", "") if form.is_valid() else ""
+        try:
+            transition_request(
+                req,
+                ServiceRequest.Status.CLOSED,
+                request.user,
+                note=note,
+            )
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, f"Request {req.reference_no} has been closed.")
+        return self._redirect_detail(pk)
 
 
 class ComingSoonView(AdminRequiredMixin, TemplateView):

@@ -3,7 +3,12 @@ from django.urls import path
 from dashboard.views import (
     ComingSoonView,
     DashboardView,
+    RequestAssignActionView,
+    RequestCloseActionView,
+    RequestDetailView,
     RequestListView,
+    RequestReviewActionView,
+    RequestSetPriorityActionView,
     WebLoginView,
     WebLogoutView,
 )
@@ -15,14 +20,26 @@ urlpatterns = [
     path("login/", WebLoginView.as_view(), name="login"),
     path("logout/", WebLogoutView.as_view(), name="logout"),
     path("requests/", RequestListView.as_view(), name="requests"),
+    path("requests/<int:pk>/", RequestDetailView.as_view(), name="request-detail"),
     path(
-        "requests/<int:pk>/",
-        ComingSoonView.as_view(
-            page_title="Request detail",
-            nav_key="requests",
-            section_description="Request summary, photos, timeline, work logs, and admin workflow actions will appear here.",
-        ),
-        name="request-detail",
+        "requests/<int:pk>/actions/review/",
+        RequestReviewActionView.as_view(),
+        name="request-action-review",
+    ),
+    path(
+        "requests/<int:pk>/actions/assign/",
+        RequestAssignActionView.as_view(),
+        name="request-action-assign",
+    ),
+    path(
+        "requests/<int:pk>/actions/set-priority/",
+        RequestSetPriorityActionView.as_view(),
+        name="request-action-set-priority",
+    ),
+    path(
+        "requests/<int:pk>/actions/close/",
+        RequestCloseActionView.as_view(),
+        name="request-action-close",
     ),
     path(
         "technicians/",

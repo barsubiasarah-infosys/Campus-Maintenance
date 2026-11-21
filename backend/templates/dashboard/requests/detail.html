@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+
+{% block topbar_actions %}
+<a
+  href="{% url 'dashboard:requests' %}"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+>
+  <i data-lucide="arrow-left" class="h-4 w-4 text-muted" aria-hidden="true"></i>
+  <span>Back to requests</span>
+</a>
+{% endblock %}
+
+{% block content %}
+<section aria-label="Request summary" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-5">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="space-y-2 min-w-0">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span class="text-xs font-medium text-muted">{{ req.reference_no }}</span>
+        {% include "partials/status_chip.html" with status=req.status %}
+        {% include "partials/priority_dot.html" with priority=req.priority %}
+      </div>
+      <h2 class="text-lg sm:text-xl font-semibold text-ink break-words">{{ req.title }}</h2>
+    </div>
+  </div>
+
+  <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-4 border-t border-border text-sm">
+    <div class="space-y-0.5">
+      <dt class="text-xs font-medium text-muted">Requester</dt>
+      <dd class="font-medium text-ink">{{ req.requester.get_full_name|default:req.requester.email }}</dd>
+      <dd class="text-xs text-muted">
+        {{ req.requester.email }}{% if req.requester.department %} · {{ req.requester.department }}{% endif %}
+      </dd>
+    </div>
+
+    <div class="space-y-0.5">
+      <dt class="text-xs font-medium text-muted">Location</dt>
+      <dd class="font-medium text-ink">{{ req.building.name }} ({{ req.building.code }})</dd>
+      <dd class="text-xs text-muted">
+        {% if req.room %}
+          {{ req.room.name }}{% if req.room.floor %} · {{ req.room.floor }}{% endif %}
+        {% else %}
+          —
+        {% endif %}
+      </dd>
+    </div>
+
+    <div class="space-y-0.5">
+      <dt class="text-xs font-medium text-muted">Category</dt>
+      <dd class="font-medium text-ink">{{ req.category.name }}</dd>
+    </div>
+
+    <div class="space-y-0.5">
+      <dt class="text-xs font-medium text-muted">Assigned technician</dt>
+      {% if req.technician %}
+        <dd class="font-medium text-ink">{{ req.technician.get_full_name|default:req.technician.email }}</dd>
+        <dd class="text-xs text-muted">{{ req.technician.email }}</dd>
+      {% else %}
+        <dd class="text-muted">Unassigned</dd>
+      {% endif %}
+    </div>
+
+    <div class="space-y-0.5">
+      <dt class="text-xs font-medium text-muted">Submitted</dt>
+      <dd class="text-ink">
+        <time datetime="{{ req.created_at|date:'c' }}">{{ req.created_at|date:"M d, Y g:i A" }}</time>
+      </dd>
+    </div>
+
+    <div class="space-y-0.5">
+      <dt class="text-xs font-medium text-muted">Key timestamps</dt>
+      <dd class="text-xs text-muted space-y-0.5">
+        {% if req.assigned_at %}
+          <p>Assigned: <time datetime="{{ req.assigned_at|date:'c' }}">{{ req.assigned_at|date:"M d, Y g:i A" }}</time></p>
+        {% endif %}
+        {% if req.started_at %}
+          <p>Started: <time datetime="{{ req.started_at|date:'c' }}">{{ req.started_at|date:"M d, Y g:i A" }}</time></p>
+        {% endif %}
+        {% if req.completed_at %}
+          <p>Completed: <time datetime="{{ req.completed_at|date:'c' }}">{{ req.completed_at|date:"M d, Y g:i A" }}</time></p>
+        {% endif %}
+        {% if req.closed_at %}
+          <p>Closed: <time datetime="{{ req.closed_at|date:'c' }}">{{ req.closed_at|date:"M d, Y g:i A" }}</time></p>
+        {% endif %}
+        {% if not req.assigned_at and not req.started_at and not req.completed_at and not req.closed_at %}
+          <p>—</p>
+        {% endif %}
+      </dd>
+    </div>
+  </dl>
+</section>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+  <div class="lg:col-span-2 space-y-6">
+    <section aria-label="Description and notes" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-5">
+      <div class="space-y-2">
+        <h3 class="text-base font-semibold text-ink">Description</h3>
+        <p class="text-sm text-ink whitespace-pre-line">{{ req.description }}</p>
+      </div>
+
+      {% if req.review_note %}
+      <div class="pt-4 border-t border-border space-y-1.5">
+        <h3 class="text-sm font-semibold text-ink">Review note</h3>
+        <p class="text-sm text-muted whitespace-pre-line">{{ req.review_note }}</p>
+      </div>
+      {% endif %}
+
+      {% if req.completion_notes %}
+      <div class="pt-4 border-t border-border space-y-1.5">
+        <h3 class="text-sm font-semibold text-ink">Completion notes</h3>
+        <p class="text-sm text-ink whitespace-pre-line">{{ req.completion_notes }}</p>
+      </div>
+      {% endif %}
+    </section>
+
+    <section aria-label="Photos" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-6">
+      <h3 class="text-base font-semibold text-ink">Photos</h3>
+
+      <div class="space-y-3">
+        <h4 class="text-sm font-medium text-ink">Evidence</h4>
+        {% include "partials/photo_gallery.html" with attachments=evidence_attachments gallery_id="evidence-gallery" empty_message="No evidence photos uploaded" %}
+      </div>
+
+      <div class="pt-4 border-t border-border space-y-3">
+        <h4 class="text-sm font-medium text-ink">Before</h4>
+        {% include "partials/photo_gallery.html" with attachments=before_attachments gallery_id="before-gallery" empty_message="No before photos uploaded" %}
+      </div>
+
+      <div class="pt-4 border-t border-border space-y-3">
+        <h4 class="text-sm font-medium text-ink">After</h4>
+        {% include "partials/photo_gallery.html" with attachments=after_attachments gallery_id="after-gallery" empty_message="No after photos uploaded" %}
+      </div>
+    </section>
+
+    <section aria-label="Status timeline" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-4">
+      <h3 class="text-base font-semibold text-ink">Status timeline</h3>
+      {% include "partials/timeline.html" with entries=status_history %}
+    </section>
+
+    <section aria-label="Work logs" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-4">
+      <h3 class="text-base font-semibold text-ink">Work logs</h3>
+      {% if work_logs %}
+        <ol class="divide-y divide-border">
+          {% for log in work_logs %}
+          <li class="py-3.5 first:pt-0 last:pb-0 space-y-1">
+            <p class="text-sm text-ink whitespace-pre-line">{{ log.notes }}</p>
+            <p class="text-xs text-muted">
+              {{ log.technician.get_full_name|default:log.technician.email }}
+              <span aria-hidden="true">·</span>
+              <time datetime="{{ log.created_at|date:'c' }}">{{ log.created_at|date:"M d, Y g:i A" }}</time>
+            </p>
+          </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        {% include "partials/empty_state.html" with icon="file-text" title="No work logs yet" description="Technician work notes recorded during repairs will appear here." %}
+      {% endif %}
+    </section>
+  </div>
+
+  <aside aria-label="Admin actions" class="space-y-5">
+    {% if not web_actions %}
+      <section class="bg-surface border border-border rounded-card p-5">
+        {% include "partials/empty_state.html" with icon="check-circle-2" title="No actions available" description="No further administrative workflow actions apply to this request." %}
+      </section>
+    {% endif %}
+
+    {% if "review" in web_actions and review_form %}
+      <section class="bg-surface border border-border rounded-card p-5 space-y-4">
+        <div class="space-y-0.5">
+          <h3 class="text-base font-semibold text-ink">Start review</h3>
+          <p class="text-xs text-muted">Move this submitted request into Under Review before assigning a technician.</p>
+        </div>
+
+        <form method="post" action="{% url 'dashboard:request-action-review' req.pk %}" class="space-y-4">
+          {% csrf_token %}
+          {% include "partials/form_field.html" with field=review_form.note %}
+          <button
+            type="submit"
+            class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+          >
+            Start review
+          </button>
+        </form>
+      </section>
+    {% endif %}
+
+    {% if "assign" in web_actions and assign_form %}
+      <section class="bg-surface border border-border rounded-card p-5 space-y-4">
+        <div class="space-y-0.5">
+          <h3 class="text-base font-semibold text-ink">Assign technician</h3>
+          <p class="text-xs text-muted">Select an active technician and optionally adjust priority.</p>
+        </div>
+
+        <form
+          id="assign-request-form"
+          method="post"
+          action="{% url 'dashboard:request-action-assign' req.pk %}"
+          class="space-y-4"
+        >
+          {% csrf_token %}
+          {% include "partials/form_field.html" with field=assign_form.technician %}
+          {% include "partials/form_field.html" with field=assign_form.priority %}
+          {% include "partials/form_field.html" with field=assign_form.note %}
+          <button
+            type="button"
+            data-modal-open="confirm-assign-modal"
+            class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+          >
+            Assign
+          </button>
+        </form>
+      </section>
+
+      {% include "partials/confirm_modal.html" with modal_id="confirm-assign-modal" title="Assign technician" message="Assign the selected technician to this request and notify them?" form_id="assign-request-form" confirm_label="Confirm assignment" %}
+    {% endif %}
+
+    {% if "set_priority" in web_actions and priority_form %}
+      <section class="bg-surface border border-border rounded-card p-5 space-y-4">
+        <div class="space-y-0.5">
+          <h3 class="text-base font-semibold text-ink">Set priority</h3>
+          <p class="text-xs text-muted">Update urgency without changing status. Recorded in the audit timeline.</p>
+        </div>
+
+        <form method="post" action="{% url 'dashboard:request-action-set-priority' req.pk %}" class="space-y-4">
+          {% csrf_token %}
+          {% include "partials/form_field.html" with field=priority_form.priority %}
+          {% include "partials/form_field.html" with field=priority_form.note %}
+          <button
+            type="submit"
+            class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+          >
+            Set priority
+          </button>
+        </form>
+      </section>
+    {% endif %}
+
+    {% if "close" in web_actions and close_form %}
+      <section class="bg-surface border border-border rounded-card p-5 space-y-4">
+        <div class="space-y-0.5">
+          <h3 class="text-base font-semibold text-ink">Close request</h3>
+          <p class="text-xs text-muted">Finalize this completed request and notify the requester.</p>
+        </div>
+
+        <form
+          id="close-request-form"
+          method="post"
+          action="{% url 'dashboard:request-action-close' req.pk %}"
+          class="space-y-4"
+        >
+          {% csrf_token %}
+          {% include "partials/form_field.html" with field=close_form.note %}
+          <button
+            type="button"
+            data-modal-open="confirm-close-modal"
+            class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+          >
+            Close request
+          </button>
+        </form>
+      </section>
+
+      {% include "partials/confirm_modal.html" with modal_id="confirm-close-modal" title="Close request" message="Mark this completed request as closed? This completes the workflow." form_id="close-request-form" confirm_label="Confirm close" %}
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

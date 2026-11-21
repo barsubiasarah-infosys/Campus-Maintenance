@@ -1,4 +1,4 @@
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from maintenance.filters import (
@@ -6,7 +6,12 @@ from maintenance.filters import (
     ServiceRequestFilterSet,
     ServiceRequestOrderingFilter,
 )
-from maintenance.models import ServiceRequest
+from maintenance.models import (
+    RequestAttachment,
+    ServiceRequest,
+    StatusHistory,
+    WorkLog,
+)
 
 INVALID_FILTERS_MESSAGE = "Please check the filters."
 
@@ -165,3 +170,34 @@ def get_status_tab_counts(queryset_without_status):
             }
         )
     return tabs, all_count
+
+
+def get_request_detail_queryset():
+    return ServiceRequest.objects.select_related(
+        "requester",
+        "technician",
+        "assigned_by",
+        "category",
+        "building",
+        "room",
+        "room__building",
+    ).prefetch_related(
+        Prefetch(
+            "attachments",
+            queryset=RequestAttachment.objects.select_related("uploaded_by").order_by(
+                "created_at", "id"
+            ),
+        ),
+        Prefetch(
+            "work_logs",
+            queryset=WorkLog.objects.select_related("technician").order_by(
+                "created_at", "id"
+            ),
+        ),
+        Prefetch(
+            "status_history",
+            queryset=StatusHistory.objects.select_related("changed_by").order_by(
+                "created_at", "id"
+            ),
+        ),
+    )

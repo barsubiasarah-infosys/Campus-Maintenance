@@ -175,7 +175,14 @@
       <tbody class="divide-y divide-border text-sm">
         {% for req in recent_requests %}
         <tr class="hover:bg-bg transition-colors duration-150">
-          <td class="px-5 py-3.5 font-medium text-ink whitespace-nowrap">{{ req.reference_no }}</td>
+          <td class="px-5 py-3.5 whitespace-nowrap">
+            <a
+              href="{% url 'dashboard:request-detail' req.pk %}"
+              class="font-medium text-accent hover:underline"
+            >
+              {{ req.reference_no }}
+            </a>
+          </td>
           <td class="px-5 py-3.5 min-w-[14rem]">
             <p class="font-medium text-ink">{{ req.title }}</p>
             <p class="text-xs text-muted">
@@ -272,7 +279,14 @@
           {% for req in oldest_unresolved %}
           <tr class="hover:bg-bg transition-colors duration-150">
             <td class="px-5 py-3.5 min-w-[12rem]">
-              <p class="font-medium text-ink">{{ req.reference_no }}</p>
+              <p>
+                <a
+                  href="{% url 'dashboard:request-detail' req.pk %}"
+                  class="font-medium text-accent hover:underline"
+                >
+                  {{ req.reference_no }}
+                </a>
+              </p>
               <p class="text-xs text-muted truncate max-w-[16rem]">{{ req.title }}</p>
             </td>
             <td class="px-5 py-3.5 whitespace-nowrap">

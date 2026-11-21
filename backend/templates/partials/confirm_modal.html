@@ -1,4 +1,4 @@
-{# Inputs: modal_id (unique str), title (str), message (str), action_url (POST target), confirm_label (optional str), cancel_label (optional str), tone ("danger"|"accent", default "accent"), hidden_fields (optional list of name/value pairs). #}
+{# Inputs: modal_id (unique str), title (str), message (str), action_url (POST target when form_id is omitted), form_id (optional external form id to submit via button[form]), confirm_label (optional str), cancel_label (optional str), tone ("danger"|"accent", default "accent"), hidden_fields (optional list of name/value pairs, used with action_url). #}
 <div
   id="{{ modal_id }}"
   role="dialog"
@@ -38,20 +38,30 @@
         {{ cancel_label|default:"Cancel" }}
       </button>
 
-      <form method="post" action="{{ action_url }}">
-        {% csrf_token %}
-        {% if hidden_fields %}
-          {% for key, val in hidden_fields %}
-            <input type="hidden" name="{{ key }}" value="{{ val }}">
-          {% endfor %}
-        {% endif %}
+      {% if form_id %}
         <button
           type="submit"
+          form="{{ form_id }}"
           class="px-4 py-2 rounded-control text-sm font-medium text-surface hover:opacity-90 transition-opacity duration-150 {% if tone == 'danger' %}bg-danger{% else %}bg-accent{% endif %}"
         >
           {{ confirm_label|default:"Confirm" }}
         </button>
-      </form>
+      {% else %}
+        <form method="post" action="{{ action_url }}">
+          {% csrf_token %}
+          {% if hidden_fields %}
+            {% for key, val in hidden_fields %}
+              <input type="hidden" name="{{ key }}" value="{{ val }}">
+            {% endfor %}
+          {% endif %}
+          <button
+            type="submit"
+            class="px-4 py-2 rounded-control text-sm font-medium text-surface hover:opacity-90 transition-opacity duration-150 {% if tone == 'danger' %}bg-danger{% else %}bg-accent{% endif %}"
+          >
+            {{ confirm_label|default:"Confirm" }}
+          </button>
+        </form>
+      {% endif %}
     </div>
   </div>
 </div>

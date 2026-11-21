@@ -3,6 +3,7 @@ from django import forms
 from accounts.models import User
 from facilities.models import Building, Category
 from maintenance.models import ServiceRequest
+from reports.queries import get_workload_report
 
 
 class WebLoginForm(forms.Form):
@@ -31,6 +32,14 @@ class WebLoginForm(forms.Form):
 class TechnicianChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, obj):
         return obj.get_full_name() or obj.email
+
+
+class WorkloadTechnicianChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        name = obj.get_full_name() or obj.email
+        open_jobs = getattr(obj, "open_jobs", 0)
+        job_word = "open job" if open_jobs == 1 else "open jobs"
+        return f"{name} ({open_jobs} {job_word})"
 
 
 class RequestFilterForm(forms.Form):
@@ -89,4 +98,63 @@ class RequestFilterForm(forms.Form):
             ("priority", "Priority (low first)"),
             ("status", "Status"),
         ],
+    )
+
+
+class NoteForm(forms.Form):
+    note = forms.CharField(
+        label="Note (optional)",
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "placeholder": "Optional note for the audit trail",
+            }
+        ),
+    )
+
+
+class AssignForm(forms.Form):
+    technician = WorkloadTechnicianChoiceField(
+        label="Technician",
+        queryset=User.objects.none(),
+        required=True,
+        empty_label="Select a technician",
+    )
+    priority = forms.ChoiceField(
+        label="Priority",
+        choices=ServiceRequest.Priority.choices,
+        required=False,
+    )
+    note = forms.CharField(
+        label="Note (optional)",
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "placeholder": "Optional dispatch instructions",
+            }
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["technician"].queryset = get_workload_report()
+
+
+class SetPriorityForm(forms.Form):
+    priority = forms.ChoiceField(
+        label="Priority",
+        choices=ServiceRequest.Priority.choices,
+        required=True,
+    )
+    note = forms.CharField(
+        label="Note (optional)",
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "placeholder": "Optional reason for priority change",
+            }
+        ),
     )
