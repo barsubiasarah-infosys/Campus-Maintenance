@@ -1,5 +1,6 @@
 from datetime import datetime, time
 
+from django.db.models import Case, IntegerField, Value, When
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 import django_filters
@@ -7,6 +8,15 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
 
 from maintenance.models import RequestAttachment, ServiceRequest, StatusHistory, WorkLog
+
+PRIORITY_RANK_EXPRESSION = Case(
+    When(priority=ServiceRequest.Priority.LOW, then=Value(1)),
+    When(priority=ServiceRequest.Priority.MEDIUM, then=Value(2)),
+    When(priority=ServiceRequest.Priority.HIGH, then=Value(3)),
+    When(priority=ServiceRequest.Priority.URGENT, then=Value(4)),
+    default=Value(0),
+    output_field=IntegerField(),
+)
 
 
 def _parse_bound(value, *, end_of_day=False, field_name="date"):

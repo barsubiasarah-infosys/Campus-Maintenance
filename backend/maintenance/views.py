@@ -1,4 +1,4 @@
-from django.db.models import Case, IntegerField, Prefetch, Value, When
+from django.db.models import Prefetch
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
 from rest_framework import generics, mixins, status, viewsets
@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from accounts.models import User
 from accounts.permissions import IsAdminRole, IsRequesterRole
 from maintenance.filters import (
+    PRIORITY_RANK_EXPRESSION,
     CreatedAtOrderingFilter,
     RequestAttachmentFilterSet,
     ServiceRequestFilterSet,
@@ -79,14 +80,7 @@ class ServiceRequestViewSet(
     def get_queryset(self):
         user = self.request.user
         qs = ServiceRequest.objects.annotate(
-            priority_rank=Case(
-                When(priority=ServiceRequest.Priority.LOW, then=Value(1)),
-                When(priority=ServiceRequest.Priority.MEDIUM, then=Value(2)),
-                When(priority=ServiceRequest.Priority.HIGH, then=Value(3)),
-                When(priority=ServiceRequest.Priority.URGENT, then=Value(4)),
-                default=Value(0),
-                output_field=IntegerField(),
-            )
+            priority_rank=PRIORITY_RANK_EXPRESSION
         ).select_related(
             "requester",
             "technician",

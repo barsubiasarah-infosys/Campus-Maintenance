@@ -1,9 +1,12 @@
+import csv
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
+from django.core.paginator import Paginator
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views import View
@@ -22,8 +25,15 @@ from dashboard.auth import (
     normalize_email,
     record_login_failure,
 )
-from dashboard.forms import WebLoginForm
+from dashboard.forms import RequestFilterForm, WebLoginForm
 from dashboard.mixins import AdminRequiredMixin
+from dashboard.queries import (
+    CSV_EXPORT_LIMIT,
+    INVALID_FILTERS_MESSAGE,
+    build_filtered_requests,
+    get_status_tab_counts,
+    sanitize_csv_cell,
+)
 from maintenance.filters import parse_date_range
 from maintenance.models import ServiceRequest
 from reports.queries import (
@@ -36,6 +46,7 @@ from reports.queries import (
 
 INVALID_DATE_RANGE_MESSAGE = "Please enter a valid date range."
 MANILA_TZ = ZoneInfo("Asia/Manila")
+REQUESTS_PER_PAGE = 20
 
 
 class WebLoginView(View):
@@ -265,6 +276,107 @@ class DashboardView(AdminRequiredMixin, TemplateView):
             }
         )
         return context
+
+
+class RequestListView(AdminRequiredMixin, View):
+    template_name = "dashboard/requests/list.html"
+
+    def _export_csv(self, queryset):
+        today_str = timezone.localtime(timezone.now(), MANILA_TZ).strftime("%Y%m%d")
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="requests-{today_str}.csv"'
+        )
+        response.write("\ufeff")
+
+        writer = csv.writer(response)
+        writer.writerow(
+            [
+                "reference_no",
+                "title",
+                "status",
+                "priority",
+                "category",
+                "building",
+                "room",
+                "requester_email",
+                "technician_email",
+                "created_at",
+                "completed_at",
+            ]
+        )
+        for req in queryset[:CSV_EXPORT_LIMIT]:
+            created_str = timezone.localtime(req.created_at, MANILA_TZ).isoformat(
+                timespec="seconds"
+            )
+            completed_str = (
+                timezone.localtime(req.completed_at, MANILA_TZ).isoformat(
+                    timespec="seconds"
+                )
+                if req.completed_at
+                else ""
+            )
+            writer.writerow(
+                [
+                    sanitize_csv_cell(req.reference_no),
+                    sanitize_csv_cell(req.title),
+                    sanitize_csv_cell(req.status),
+                    sanitize_csv_cell(req.priority),
+                    sanitize_csv_cell(req.category.name),
+                    sanitize_csv_cell(req.building.name),
+                    sanitize_csv_cell(req.room.name if req.room else ""),
+                    sanitize_csv_cell(req.requester.email),
+                    sanitize_csv_cell(req.technician.email if req.technician else ""),
+                    sanitize_csv_cell(created_str),
+                    sanitize_csv_cell(completed_str),
+                ]
+            )
+        return response
+
+    def get(self, request):
+        result = build_filtered_requests(request.GET)
+
+        if (request.GET.get("export") or "").strip().lower() == "csv":
+            return self._export_csv(result["queryset"])
+
+        alerts = []
+        if result["invalid_fields"]:
+            alerts.append({"level": "error", "message": INVALID_FILTERS_MESSAGE})
+
+        status_tabs, all_count = get_status_tab_counts(
+            result["queryset_without_status"]
+        )
+
+        paginator = Paginator(result["queryset"], REQUESTS_PER_PAGE)
+        page_obj = paginator.get_page(request.GET.get("page"))
+
+        if page_obj.paginator.count == 0 and result["has_active_filters"]:
+            has_any_requests = ServiceRequest.objects.exists()
+        else:
+            has_any_requests = all_count > 0 or page_obj.paginator.count > 0
+
+        form_data = {
+            **result["clean_filters"],
+            "q": result["search_query"],
+            "ordering": result["ordering"],
+        }
+        filter_form = RequestFilterForm(data=form_data)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Requests",
+                "active_nav": "requests",
+                "alerts": alerts,
+                "status_tabs": status_tabs,
+                "active_status": result["active_status"],
+                "filter_form": filter_form,
+                "page_obj": page_obj,
+                "has_active_filters": result["has_active_filters"],
+                "has_any_requests": has_any_requests,
+            },
+        )
 
 
 class ComingSoonView(AdminRequiredMixin, TemplateView):

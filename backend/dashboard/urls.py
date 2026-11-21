@@ -1,6 +1,12 @@
 from django.urls import path
 
-from dashboard.views import ComingSoonView, DashboardView, WebLoginView, WebLogoutView
+from dashboard.views import (
+    ComingSoonView,
+    DashboardView,
+    RequestListView,
+    WebLoginView,
+    WebLogoutView,
+)
 
 app_name = "dashboard"
 
@@ -8,14 +14,15 @@ urlpatterns = [
     path("", DashboardView.as_view(), name="home"),
     path("login/", WebLoginView.as_view(), name="login"),
     path("logout/", WebLogoutView.as_view(), name="logout"),
+    path("requests/", RequestListView.as_view(), name="requests"),
     path(
-        "requests/",
+        "requests/<int:pk>/",
         ComingSoonView.as_view(
-            page_title="Requests",
+            page_title="Request detail",
             nav_key="requests",
-            section_description="Service request queue, filters, assignment, and workflow actions will appear here.",
+            section_description="Request summary, photos, timeline, work logs, and admin workflow actions will appear here.",
         ),
-        name="requests",
+        name="request-detail",
     ),
     path(
         "technicians/",

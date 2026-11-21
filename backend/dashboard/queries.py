@@ -1,0 +1,167 @@
+from django.db.models import Count, Q
+from rest_framework.exceptions import ValidationError as DRFValidationError
+
+from maintenance.filters import (
+    PRIORITY_RANK_EXPRESSION,
+    ServiceRequestFilterSet,
+    ServiceRequestOrderingFilter,
+)
+from maintenance.models import ServiceRequest
+
+INVALID_FILTERS_MESSAGE = "Please check the filters."
+
+FILTER_PARAM_NAMES = (
+    "status",
+    "priority",
+    "category",
+    "building",
+    "technician",
+    "created_after",
+    "created_before",
+)
+ID_PARAM_NAMES = frozenset({"category", "building", "technician"})
+MAX_BIGINT = 9223372036854775807
+
+ALLOWED_ORDERINGS = {
+    field: [f"{'priority_rank' if field == 'priority' else field}", "-id"]
+    for field in ServiceRequestOrderingFilter.ordering_fields
+} | {
+    f"-{field}": [f"-{'priority_rank' if field == 'priority' else field}", "-id"]
+    for field in ServiceRequestOrderingFilter.ordering_fields
+}
+DEFAULT_ORDERING = "-created_at"
+
+STATUS_TAB_DEFINITIONS = (
+    ("", "All"),
+    (ServiceRequest.Status.SUBMITTED, "Submitted"),
+    (ServiceRequest.Status.UNDER_REVIEW, "Under review"),
+    (ServiceRequest.Status.ASSIGNED, "Assigned"),
+    (ServiceRequest.Status.IN_PROGRESS, "In progress"),
+    (ServiceRequest.Status.COMPLETED, "Completed"),
+    (ServiceRequest.Status.CLOSED, "Closed"),
+)
+
+CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+CSV_EXPORT_LIMIT = 5000
+
+
+def sanitize_csv_cell(value) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    if text.startswith(CSV_FORMULA_PREFIXES) or text.lstrip(" \t\r\n").startswith(
+        CSV_FORMULA_PREFIXES
+    ):
+        return f"'{text}"
+    return text
+
+
+def _validate_single_filter(base_qs, key: str, raw_value: str) -> bool:
+    if key in ID_PARAM_NAMES:
+        try:
+            int_val = int(raw_value)
+        except (ValueError, TypeError):
+            return False
+        if int_val < 1 or int_val > MAX_BIGINT:
+            return False
+
+    fs = ServiceRequestFilterSet({key: raw_value}, queryset=base_qs)
+    if not fs.is_valid():
+        return False
+    try:
+        _ = fs.qs
+    except (DRFValidationError, ValueError, TypeError):
+        return False
+    return True
+
+
+def build_filtered_requests(params):
+    """Apply shared API filter rules and ordering safely for the admin web list."""
+    raw_base = ServiceRequest.objects.all()
+    clean_filters = {}
+    invalid_fields = []
+
+    for key in FILTER_PARAM_NAMES:
+        raw_val = (params.get(key) or "").strip()
+        if not raw_val:
+            continue
+        if _validate_single_filter(raw_base, key, raw_val):
+            clean_filters[key] = raw_val
+        else:
+            invalid_fields.append(key)
+
+    search_query = (params.get("q") or "").strip()
+
+    raw_ordering = (params.get("ordering") or "").strip()
+    if not raw_ordering:
+        ordering_param = DEFAULT_ORDERING
+    elif raw_ordering in ALLOWED_ORDERINGS:
+        ordering_param = raw_ordering
+    else:
+        ordering_param = DEFAULT_ORDERING
+        invalid_fields.append("ordering")
+
+    without_status_filters = {
+        k: v for k, v in clean_filters.items() if k != "status"
+    }
+    qs_without_status = ServiceRequestFilterSet(
+        without_status_filters, queryset=raw_base
+    ).qs
+
+    if search_query:
+        qs_without_status = qs_without_status.filter(
+            Q(reference_no__icontains=search_query)
+            | Q(title__icontains=search_query)
+            | Q(description__icontains=search_query)
+        )
+
+    active_status = clean_filters.get("status", "")
+    if active_status:
+        qs_filtered = ServiceRequestFilterSet(
+            {"status": active_status}, queryset=qs_without_status
+        ).qs
+    else:
+        qs_filtered = qs_without_status
+
+    qs_final = (
+        qs_filtered.annotate(priority_rank=PRIORITY_RANK_EXPRESSION)
+        .select_related(
+            "requester",
+            "technician",
+            "category",
+            "building",
+            "room",
+            "room__building",
+        )
+        .order_by(*ALLOWED_ORDERINGS[ordering_param])
+    )
+
+    has_active_filters = bool(clean_filters or search_query)
+
+    return {
+        "queryset": qs_final,
+        "queryset_without_status": qs_without_status,
+        "clean_filters": clean_filters,
+        "active_status": active_status,
+        "search_query": search_query,
+        "ordering": ordering_param,
+        "invalid_fields": invalid_fields,
+        "has_active_filters": has_active_filters,
+    }
+
+
+def get_status_tab_counts(queryset_without_status):
+    grouped = queryset_without_status.values("status").annotate(count=Count("id"))
+    counts_by_status = {row["status"]: row["count"] for row in grouped}
+    all_count = sum(counts_by_status.values())
+
+    tabs = []
+    for value, label in STATUS_TAB_DEFINITIONS:
+        tabs.append(
+            {
+                "value": value,
+                "label": label,
+                "count": all_count if value == "" else counts_by_status.get(value, 0),
+            }
+        )
+    return tabs, all_count
