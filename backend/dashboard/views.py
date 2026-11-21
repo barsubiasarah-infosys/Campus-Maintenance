@@ -1,6 +1,5 @@
 import csv
-from datetime import date, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date
 
 from django.conf import settings
 from django.contrib import messages
@@ -11,7 +10,6 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
-from rest_framework.exceptions import ValidationError
 
 from accounts.models import User
 from dashboard.auth import (
@@ -35,13 +33,15 @@ from dashboard.forms import (
 from dashboard.mixins import AdminRequiredMixin
 from dashboard.queries import (
     CSV_EXPORT_LIMIT,
+    INVALID_DATE_RANGE_MESSAGE,
     INVALID_FILTERS_MESSAGE,
+    MANILA_TZ,
     build_filtered_requests,
     get_request_detail_queryset,
     get_status_tab_counts,
+    resolve_period,
     sanitize_csv_cell,
 )
-from maintenance.filters import parse_date_range
 from maintenance.models import RequestAttachment, ServiceRequest
 from maintenance.services import (
     InvalidTransition,
@@ -52,15 +52,15 @@ from maintenance.services import (
     transition_request,
 )
 from reports.queries import (
+    get_by_building_report,
     get_by_category_report,
     get_requests_over_time,
     get_summary_report,
+    get_technician_summary,
     get_turnaround_report,
     get_workload_report,
 )
 
-INVALID_DATE_RANGE_MESSAGE = "Please enter a valid date range."
-MANILA_TZ = ZoneInfo("Asia/Manila")
 REQUESTS_PER_PAGE = 20
 WEB_ADMIN_ACTION_TOKENS = frozenset({"review", "assign", "set_priority", "close"})
 
@@ -155,67 +155,10 @@ class WebLogoutView(View):
 class DashboardView(AdminRequiredMixin, TemplateView):
     template_name = "dashboard/index.html"
 
-    def _resolve_period(self, request):
-        today = timezone.localtime(timezone.now(), MANILA_TZ).date()
-        default_from = (today - timedelta(days=29)).isoformat()
-        default_to = today.isoformat()
-
-        period = (request.GET.get("period") or "").strip()
-        raw_from = (request.GET.get("date_from") or "").strip()
-        raw_to = (request.GET.get("date_to") or "").strip()
-        alerts = []
-
-        if period == "custom" or raw_from or raw_to:
-            if not raw_from and not raw_to:
-                alerts.append({"level": "error", "message": INVALID_DATE_RANGE_MESSAGE})
-                return "30d", default_from, default_to, "Last 30 days", alerts
-            try:
-                start_dt, end_dt = parse_date_range(raw_from or None, raw_to or None)
-                if end_dt is None:
-                    _, end_dt = parse_date_range(None, today.isoformat())
-                if start_dt is None:
-                    end_day = timezone.localtime(end_dt, MANILA_TZ).date()
-                    start_dt, _ = parse_date_range(
-                        (end_day - timedelta(days=29)).isoformat(), None
-                    )
-                resolved_from = timezone.localtime(start_dt, MANILA_TZ).date().isoformat()
-                resolved_to = timezone.localtime(end_dt, MANILA_TZ).date().isoformat()
-                parse_date_range(resolved_from, resolved_to)
-                return (
-                    "custom",
-                    resolved_from,
-                    resolved_to,
-                    f"{resolved_from} to {resolved_to}",
-                    alerts,
-                )
-            except (ValidationError, ValueError):
-                alerts.append({"level": "error", "message": INVALID_DATE_RANGE_MESSAGE})
-                return "30d", default_from, default_to, "Last 30 days", alerts
-
-        if period == "7d":
-            return (
-                "7d",
-                (today - timedelta(days=6)).isoformat(),
-                today.isoformat(),
-                "Last 7 days",
-                alerts,
-            )
-
-        if period == "this_month":
-            return (
-                "this_month",
-                today.replace(day=1).isoformat(),
-                today.isoformat(),
-                "This month",
-                alerts,
-            )
-
-        return "30d", default_from, default_to, "Last 30 days", alerts
-
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        selected_period, date_from, date_to, period_label, alerts = self._resolve_period(
-            self.request
+        selected_period, date_from, date_to, period_label, alerts = resolve_period(
+            self.request.GET
         )
 
         summary = get_summary_report(date_from=date_from, date_to=date_to) or {}
@@ -561,6 +504,276 @@ class RequestCloseActionView(_BaseRequestActionView):
         else:
             messages.success(request, f"Request {req.reference_no} has been closed.")
         return self._redirect_detail(pk)
+
+
+class TechniciansView(AdminRequiredMixin, View):
+    template_name = "dashboard/technicians.html"
+
+    def get(self, request):
+        selected_period, date_from, date_to, period_label, alerts = resolve_period(
+            request.GET
+        )
+
+        workload_qs = get_workload_report(date_from=date_from, date_to=date_to)
+        workload = list(workload_qs) if workload_qs is not None else []
+        turnaround_by_tech = (
+            get_technician_summary(date_from=date_from, date_to=date_to) or {}
+        )
+
+        technician_rows = []
+        for tech in workload:
+            tech_summary = turnaround_by_tech.get(tech.pk) or {}
+            technician_rows.append(
+                {
+                    "user": tech,
+                    "open_jobs": tech.open_jobs,
+                    "completed_this_month": tech.completed_this_month,
+                    "completed_in_range": tech.completed_in_range,
+                    "average_turnaround_hours": tech_summary.get("average_hours"),
+                }
+            )
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Technicians",
+                "active_nav": "technicians",
+                "alerts": alerts,
+                "selected_period": selected_period,
+                "date_from": date_from,
+                "date_to": date_to,
+                "period_label": period_label,
+                "technician_rows": technician_rows,
+            },
+        )
+
+
+class ReportsView(AdminRequiredMixin, View):
+    template_name = "dashboard/reports.html"
+
+    def _export_csv(
+        self,
+        *,
+        date_from,
+        date_to,
+        current_summary,
+        range_summary,
+        created_turnaround,
+        assigned_turnaround,
+        by_category,
+        by_building,
+        workload,
+    ):
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="reports-{date_from}-to-{date_to}.csv"'
+        )
+        response.write("\ufeff")
+
+        writer = csv.writer(response)
+
+        writer.writerow(["Summary"])
+        writer.writerow(["metric", "value"])
+        summary_rows = [
+            ("date_from", date_from),
+            ("date_to", date_to),
+            ("current_pending", current_summary.get("pending_count")),
+            ("current_in_progress", current_summary.get("in_progress_count")),
+            ("current_unresolved", current_summary.get("unresolved_count")),
+            ("created_in_range", range_summary.get("created_in_range")),
+            ("completed_in_range", range_summary.get("completed_in_range")),
+            (
+                "created_to_completed_average_hours",
+                created_turnaround.get("average_hours"),
+            ),
+            (
+                "created_to_completed_median_hours",
+                created_turnaround.get("median_hours"),
+            ),
+            (
+                "assigned_to_completed_average_hours",
+                assigned_turnaround.get("average_hours"),
+            ),
+            (
+                "assigned_to_completed_median_hours",
+                assigned_turnaround.get("median_hours"),
+            ),
+        ]
+        by_status = range_summary.get("by_status") or {}
+        for status_val, _label in ServiceRequest.Status.choices:
+            summary_rows.append((f"status_{status_val}", by_status.get(status_val, 0)))
+
+        for metric, val in summary_rows:
+            writer.writerow([sanitize_csv_cell(metric), sanitize_csv_cell(val)])
+
+        writer.writerow([])
+        writer.writerow(["By Category"])
+        writer.writerow(
+            ["category", "total", "pending", "in_progress", "unresolved", "completed"]
+        )
+        for cat in by_category:
+            writer.writerow(
+                [
+                    sanitize_csv_cell(cat.name),
+                    sanitize_csv_cell(cat.total),
+                    sanitize_csv_cell(cat.pending_count),
+                    sanitize_csv_cell(cat.in_progress_count),
+                    sanitize_csv_cell(cat.unresolved_count),
+                    sanitize_csv_cell(cat.completed_count),
+                ]
+            )
+
+        writer.writerow([])
+        writer.writerow(["By Building"])
+        writer.writerow(
+            [
+                "building",
+                "code",
+                "total",
+                "pending",
+                "in_progress",
+                "unresolved",
+                "completed",
+            ]
+        )
+        for bldg in by_building:
+            writer.writerow(
+                [
+                    sanitize_csv_cell(bldg.name),
+                    sanitize_csv_cell(bldg.code),
+                    sanitize_csv_cell(bldg.total),
+                    sanitize_csv_cell(bldg.pending_count),
+                    sanitize_csv_cell(bldg.in_progress_count),
+                    sanitize_csv_cell(bldg.unresolved_count),
+                    sanitize_csv_cell(bldg.completed_count),
+                ]
+            )
+
+        writer.writerow([])
+        writer.writerow(["Technician Workload"])
+        writer.writerow(
+            [
+                "technician",
+                "email",
+                "open_jobs",
+                "completed_this_month",
+                "completed_in_range",
+            ]
+        )
+        for tech in workload:
+            writer.writerow(
+                [
+                    sanitize_csv_cell(tech.get_full_name() or tech.email),
+                    sanitize_csv_cell(tech.email),
+                    sanitize_csv_cell(tech.open_jobs),
+                    sanitize_csv_cell(tech.completed_this_month),
+                    sanitize_csv_cell(tech.completed_in_range),
+                ]
+            )
+
+        return response
+
+    def get(self, request):
+        selected_period, date_from, date_to, period_label, alerts = resolve_period(
+            request.GET
+        )
+
+        summary = get_summary_report(date_from=date_from, date_to=date_to) or {}
+        turnaround = get_turnaround_report(date_from=date_from, date_to=date_to) or {}
+        workload_qs = get_workload_report(date_from=date_from, date_to=date_to)
+        by_category_qs = get_by_category_report(date_from=date_from, date_to=date_to)
+        by_building_qs = get_by_building_report(date_from=date_from, date_to=date_to)
+
+        current_summary = summary.get("current") or {}
+        range_summary = summary.get("range") or {}
+        created_turnaround = turnaround.get("created_to_completed") or {}
+        assigned_turnaround = turnaround.get("assigned_to_completed") or {}
+
+        workload = list(workload_qs) if workload_qs is not None else []
+        by_category = list(by_category_qs) if by_category_qs is not None else []
+        by_building = list(by_building_qs) if by_building_qs is not None else []
+        oldest_raw = current_summary.get("oldest_unresolved")
+        oldest_unresolved = list(oldest_raw) if oldest_raw is not None else []
+
+        if (request.GET.get("export") or "").strip().lower() == "csv":
+            return self._export_csv(
+                date_from=date_from,
+                date_to=date_to,
+                current_summary=current_summary,
+                range_summary=range_summary,
+                created_turnaround=created_turnaround,
+                assigned_turnaround=assigned_turnaround,
+                by_category=by_category,
+                by_building=by_building,
+                workload=workload,
+            )
+
+        by_status_map = range_summary.get("by_status") or {}
+        status_breakdown = [
+            {
+                "status": status_val,
+                "label": status_label,
+                "count": by_status_map.get(status_val, 0),
+            }
+            for status_val, status_label in ServiceRequest.Status.choices
+        ]
+
+        assigned_avg = assigned_turnaround.get("average_hours")
+        assigned_median = assigned_turnaround.get("median_hours")
+        avg_subtitle = (
+            f"Assigned to completed: {assigned_avg} h"
+            if assigned_avg is not None
+            else "Created to completed"
+        )
+        median_subtitle = (
+            f"Assigned to completed: {assigned_median} h"
+            if assigned_median is not None
+            else "Created to completed"
+        )
+
+        has_category_data = any(getattr(cat, "total", 0) > 0 for cat in by_category)
+        has_building_data = any(getattr(bldg, "total", 0) > 0 for bldg in by_building)
+
+        by_category_chart = {
+            "labels": [cat.name for cat in by_category],
+            "counts": [cat.total for cat in by_category],
+        }
+        by_building_chart = {
+            "labels": [bldg.name for bldg in by_building],
+            "counts": [bldg.total for bldg in by_building],
+        }
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Reports",
+                "active_nav": "reports",
+                "alerts": alerts,
+                "selected_period": selected_period,
+                "date_from": date_from,
+                "date_to": date_to,
+                "period_label": period_label,
+                "kpi_pending": current_summary.get("pending_count"),
+                "kpi_unresolved": current_summary.get("unresolved_count"),
+                "kpi_created_in_range": range_summary.get("created_in_range"),
+                "kpi_completed_in_range": range_summary.get("completed_in_range"),
+                "kpi_avg_turnaround": created_turnaround.get("average_hours"),
+                "kpi_median_turnaround": created_turnaround.get("median_hours"),
+                "avg_turnaround_subtitle": avg_subtitle,
+                "median_turnaround_subtitle": median_subtitle,
+                "status_breakdown": status_breakdown,
+                "workload": workload,
+                "by_category": by_category,
+                "has_category_data": has_category_data,
+                "by_category_chart": by_category_chart,
+                "by_building": by_building,
+                "has_building_data": has_building_data,
+                "by_building_chart": by_building_chart,
+                "oldest_unresolved": oldest_unresolved,
+            },
+        )
 
 
 class ComingSoonView(AdminRequiredMixin, TemplateView):

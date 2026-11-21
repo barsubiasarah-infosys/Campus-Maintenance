@@ -360,3 +360,58 @@ def get_requests_over_time(date_from=None, date_to=None):
         )
         current_day += timedelta(days=1)
     return series
+
+
+def get_technician_summary(technician_id=None, *, date_from=None, date_to=None):
+    start_dt, end_dt = parse_date_range(date_from, date_to)
+
+    qs = ServiceRequest.objects.filter(
+        status__in=RESOLVED_STATUSES,
+        completed_at__isnull=False,
+        technician_id__isnull=False,
+    )
+    if start_dt is not None:
+        qs = qs.filter(completed_at__gte=start_dt)
+    if end_dt is not None:
+        qs = qs.filter(completed_at__lte=end_dt)
+
+    created_delta = ExpressionWrapper(
+        F("completed_at") - F("created_at"),
+        output_field=DurationField(),
+    )
+    assigned_delta = ExpressionWrapper(
+        F("completed_at") - F("assigned_at"),
+        output_field=DurationField(),
+    )
+    has_assigned = Q(assigned_at__isnull=False)
+
+    if technician_id is not None:
+        agg = qs.filter(technician_id=technician_id).aggregate(
+            completed_count=Count("id"),
+            avg_created=Avg(created_delta),
+            avg_assigned=Avg(assigned_delta, filter=has_assigned),
+        )
+        return {
+            "technician_id": technician_id,
+            "completed_count": agg["completed_count"],
+            "average_hours": _duration_to_hours(agg["avg_created"]),
+            "assigned_average_hours": _duration_to_hours(agg["avg_assigned"]),
+        }
+
+    grouped = (
+        qs.values("technician_id")
+        .annotate(
+            completed_count=Count("id"),
+            avg_created=Avg(created_delta),
+            avg_assigned=Avg(assigned_delta, filter=has_assigned),
+        )
+    )
+    return {
+        row["technician_id"]: {
+            "technician_id": row["technician_id"],
+            "completed_count": row["completed_count"],
+            "average_hours": _duration_to_hours(row["avg_created"]),
+            "assigned_average_hours": _duration_to_hours(row["avg_assigned"]),
+        }
+        for row in grouped
+    }

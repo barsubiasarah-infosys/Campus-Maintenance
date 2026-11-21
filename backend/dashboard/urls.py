@@ -3,12 +3,14 @@ from django.urls import path
 from dashboard.views import (
     ComingSoonView,
     DashboardView,
+    ReportsView,
     RequestAssignActionView,
     RequestCloseActionView,
     RequestDetailView,
     RequestListView,
     RequestReviewActionView,
     RequestSetPriorityActionView,
+    TechniciansView,
     WebLoginView,
     WebLogoutView,
 )
@@ -41,24 +43,8 @@ urlpatterns = [
         RequestCloseActionView.as_view(),
         name="request-action-close",
     ),
-    path(
-        "technicians/",
-        ComingSoonView.as_view(
-            page_title="Technicians",
-            nav_key="technicians",
-            section_description="Active technician directory and workload breakdown will appear here.",
-        ),
-        name="technicians",
-    ),
-    path(
-        "reports/",
-        ComingSoonView.as_view(
-            page_title="Reports",
-            nav_key="reports",
-            section_description="Date-range reports, turnaround metrics, and CSV exports will appear here.",
-        ),
-        name="reports",
-    ),
+    path("technicians/", TechniciansView.as_view(), name="technicians"),
+    path("reports/", ReportsView.as_view(), name="reports"),
     path(
         "master-data/",
         ComingSoonView.as_view(

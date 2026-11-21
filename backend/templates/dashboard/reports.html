@@ -1,0 +1,307 @@
+{% extends "base.html" %}
+{% load static dashboard_tags %}
+
+{% block topbar_actions %}
+{% query_params export="csv" as export_query %}
+<a
+  href="{% url 'dashboard:reports' %}?{{ export_query }}"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+>
+  <i data-lucide="download" class="h-4 w-4 text-muted" aria-hidden="true"></i>
+  <span>Export CSV</span>
+</a>
+{% endblock %}
+
+{% block content %}
+<section aria-label="Reporting period" class="bg-surface border border-border rounded-card p-4 sm:p-5 space-y-4">
+  <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+    <nav aria-label="Preset periods" class="flex flex-wrap items-center gap-2">
+      <a
+        href="{% url 'dashboard:reports' %}?period=7d"
+        {% if selected_period == "7d" %}aria-current="page"{% endif %}
+        class="px-3.5 py-2 rounded-control text-sm border transition-colors duration-150 {% if selected_period == '7d' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+      >
+        7 days
+      </a>
+      <a
+        href="{% url 'dashboard:reports' %}?period=30d"
+        {% if selected_period == "30d" %}aria-current="page"{% endif %}
+        class="px-3.5 py-2 rounded-control text-sm border transition-colors duration-150 {% if selected_period == '30d' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+      >
+        30 days
+      </a>
+      <a
+        href="{% url 'dashboard:reports' %}?period=this_month"
+        {% if selected_period == "this_month" %}aria-current="page"{% endif %}
+        class="px-3.5 py-2 rounded-control text-sm border transition-colors duration-150 {% if selected_period == 'this_month' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+      >
+        This month
+      </a>
+    </nav>
+
+    <form method="get" action="{% url 'dashboard:reports' %}" class="flex flex-wrap items-end gap-3">
+      <input type="hidden" name="period" value="custom">
+      <div class="space-y-1">
+        <label for="id_report_date_from" class="block text-xs font-medium text-muted">From</label>
+        <input
+          id="id_report_date_from"
+          type="date"
+          name="date_from"
+          value="{{ date_from }}"
+          class="px-3 py-1.5 rounded-control border border-border bg-surface text-sm text-ink"
+        >
+      </div>
+      <div class="space-y-1">
+        <label for="id_report_date_to" class="block text-xs font-medium text-muted">To</label>
+        <input
+          id="id_report_date_to"
+          type="date"
+          name="date_to"
+          value="{{ date_to }}"
+          class="px-3 py-1.5 rounded-control border border-border bg-surface text-sm text-ink"
+        >
+      </div>
+      <button
+        type="submit"
+        class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        Apply
+      </button>
+    </form>
+  </div>
+
+  <p class="text-xs text-muted">
+    Showing <span class="font-medium text-ink">{{ date_from }}</span> to
+    <span class="font-medium text-ink">{{ date_to }}</span> (Asia/Manila)
+  </p>
+</section>
+
+<section aria-label="Report summary KPIs" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+  {% include "partials/kpi_card.html" with label="Pending" value=kpi_pending subtitle="Current submitted, review, assigned" icon="inbox" %}
+  {% include "partials/kpi_card.html" with label="Unresolved" value=kpi_unresolved subtitle="Current open backlog" icon="alert-circle" %}
+  {% include "partials/kpi_card.html" with label="Created in period" value=kpi_created_in_range subtitle=period_label icon="file-plus" %}
+  {% include "partials/kpi_card.html" with label="Completed in period" value=kpi_completed_in_range subtitle=period_label icon="check-circle-2" %}
+  {% include "partials/kpi_card.html" with label="Average turnaround" value=kpi_avg_turnaround unit="h" subtitle=avg_turnaround_subtitle icon="clock" %}
+  {% include "partials/kpi_card.html" with label="Median turnaround" value=kpi_median_turnaround unit="h" subtitle=median_turnaround_subtitle icon="timer" %}
+</section>
+
+<section aria-label="Requests by status in period" class="bg-surface border border-border rounded-card p-5 space-y-4">
+  <div class="space-y-0.5">
+    <h2 class="text-base font-semibold text-ink">By status in period</h2>
+    <p class="text-xs text-muted">Requests created from {{ date_from }} to {{ date_to }} grouped by current status</p>
+  </div>
+
+  {% if kpi_created_in_range %}
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      {% for item in status_breakdown %}
+        <div class="border border-border rounded-control p-3.5 bg-bg space-y-2">
+          {% include "partials/status_chip.html" with status=item.status %}
+          <p class="text-lg font-semibold text-ink tabular-nums">{{ item.count }}</p>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    {% include "partials/empty_state.html" with icon="layers" title="No requests created in this period" description="Status breakdown counts will appear here once requests exist in the selected range." %}
+  {% endif %}
+</section>
+
+<section aria-label="Category and building charts" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <article class="bg-surface border border-border rounded-card p-5 space-y-4">
+    <div class="space-y-0.5">
+      <h2 class="text-base font-semibold text-ink">Requests by category</h2>
+      <p class="text-xs text-muted">Total requests per category from {{ date_from }} to {{ date_to }}</p>
+    </div>
+
+    {% if has_category_data %}
+      <div class="relative h-64 w-full">
+        <canvas
+          id="by-category-chart"
+          role="img"
+          aria-label="Bar chart of maintenance requests by category from {{ date_from }} to {{ date_to }}"
+        ></canvas>
+      </div>
+      <table class="sr-only">
+        <caption>Maintenance requests by category from {{ date_from }} to {{ date_to }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Category</th>
+            <th scope="col">Total</th>
+            <th scope="col">Unresolved</th>
+            <th scope="col">Completed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for cat in by_category %}
+          <tr>
+            <td>{{ cat.name }}</td>
+            <td>{{ cat.total }}</td>
+            <td>{{ cat.unresolved_count }}</td>
+            <td>{{ cat.completed_count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      {% include "partials/empty_state.html" with icon="bar-chart-3" title="No category data yet" description="Category counts will appear here once maintenance requests exist in the selected range." %}
+    {% endif %}
+  </article>
+
+  <article class="bg-surface border border-border rounded-card p-5 space-y-4">
+    <div class="space-y-0.5">
+      <h2 class="text-base font-semibold text-ink">Requests by building</h2>
+      <p class="text-xs text-muted">Total requests per building from {{ date_from }} to {{ date_to }}</p>
+    </div>
+
+    {% if has_building_data %}
+      <div class="relative h-64 w-full">
+        <canvas
+          id="by-building-chart"
+          role="img"
+          aria-label="Bar chart of maintenance requests by building from {{ date_from }} to {{ date_to }}"
+        ></canvas>
+      </div>
+      <table class="sr-only">
+        <caption>Maintenance requests by building from {{ date_from }} to {{ date_to }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Building</th>
+            <th scope="col">Total</th>
+            <th scope="col">Unresolved</th>
+            <th scope="col">Completed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for bldg in by_building %}
+          <tr>
+            <td>{{ bldg.name }}</td>
+            <td>{{ bldg.total }}</td>
+            <td>{{ bldg.unresolved_count }}</td>
+            <td>{{ bldg.completed_count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      {% include "partials/empty_state.html" with icon="building-2" title="No building data yet" description="Building counts will appear here once maintenance requests exist in the selected range." %}
+    {% endif %}
+  </article>
+</section>
+
+<section aria-label="Technician workload" class="bg-surface border border-border rounded-card overflow-hidden">
+  <div class="px-5 py-4 border-b border-border flex items-center justify-between gap-4">
+    <div class="space-y-0.5">
+      <h2 class="text-base font-semibold text-ink">Technician workload</h2>
+      <p class="text-xs text-muted">Current open jobs, monthly completions, and completions in period</p>
+    </div>
+    <a
+      href="{% url 'dashboard:technicians' %}"
+      class="text-xs font-medium text-accent hover:opacity-80 transition-opacity duration-150 shrink-0"
+    >
+      View technicians
+    </a>
+  </div>
+
+  {% if workload %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead>
+        <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+          <th scope="col" class="px-5 py-3">Technician</th>
+          <th scope="col" class="px-5 py-3">Email</th>
+          <th scope="col" class="px-5 py-3 text-right">Open jobs</th>
+          <th scope="col" class="px-5 py-3 text-right">This month</th>
+          <th scope="col" class="px-5 py-3 text-right">In period</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-border text-sm">
+        {% for tech in workload %}
+        <tr class="hover:bg-bg transition-colors duration-150">
+          <td class="px-5 py-3.5">
+            <a
+              href="{% url 'dashboard:requests' %}?technician={{ tech.pk }}"
+              class="font-medium text-accent hover:underline"
+            >
+              {{ tech.get_full_name|default:tech.email }}
+            </a>
+          </td>
+          <td class="px-5 py-3.5 text-muted whitespace-nowrap">{{ tech.email }}</td>
+          <td class="px-5 py-3.5 text-right font-medium text-ink tabular-nums">{{ tech.open_jobs }}</td>
+          <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ tech.completed_this_month }}</td>
+          <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ tech.completed_in_range }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="p-6">
+      {% include "partials/empty_state.html" with icon="users" title="No active technicians" description="Technician workload metrics will appear here once technician accounts are active." %}
+    </div>
+  {% endif %}
+</section>
+
+<section aria-label="Oldest unresolved requests" class="bg-surface border border-border rounded-card overflow-hidden">
+  <div class="px-5 py-4 border-b border-border space-y-0.5">
+    <h2 class="text-base font-semibold text-ink">Oldest unresolved requests</h2>
+    <p class="text-xs text-muted">Top 10 open requests waiting longest for resolution</p>
+  </div>
+
+  {% if oldest_unresolved %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead>
+        <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+          <th scope="col" class="px-5 py-3">Reference</th>
+          <th scope="col" class="px-5 py-3">Title &amp; location</th>
+          <th scope="col" class="px-5 py-3">Category</th>
+          <th scope="col" class="px-5 py-3">Status</th>
+          <th scope="col" class="px-5 py-3">Priority</th>
+          <th scope="col" class="px-5 py-3">Created</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-border text-sm">
+        {% for req in oldest_unresolved %}
+        <tr class="hover:bg-bg transition-colors duration-150">
+          <td class="px-5 py-3.5 whitespace-nowrap">
+            <a
+              href="{% url 'dashboard:request-detail' req.pk %}"
+              class="font-medium text-accent hover:underline"
+            >
+              {{ req.reference_no }}
+            </a>
+          </td>
+          <td class="px-5 py-3.5 min-w-[14rem]">
+            <p class="font-medium text-ink">{{ req.title }}</p>
+            <p class="text-xs text-muted">
+              {{ req.building.name }}{% if req.room %} · {{ req.room.name }}{% endif %}
+            </p>
+          </td>
+          <td class="px-5 py-3.5 text-muted whitespace-nowrap">{{ req.category.name }}</td>
+          <td class="px-5 py-3.5 whitespace-nowrap">
+            {% include "partials/status_chip.html" with status=req.status %}
+          </td>
+          <td class="px-5 py-3.5 whitespace-nowrap">
+            {% include "partials/priority_dot.html" with priority=req.priority %}
+          </td>
+          <td class="px-5 py-3.5 text-xs text-muted whitespace-nowrap">
+            <time datetime="{{ req.created_at|date:'c' }}">{{ req.created_at|date:"M d, Y g:i A" }}</time>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="p-6">
+      {% include "partials/empty_state.html" with icon="check-circle-2" title="No unresolved requests" description="All maintenance requests have been completed or closed." %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+  {{ by_category_chart|json_script:"by-category-data" }}
+  {{ by_building_chart|json_script:"by-building-data" }}
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  <script src="{% static 'js/dashboard_charts.js' %}" defer></script>
+{% endblock %}

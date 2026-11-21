@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section aria-label="Reporting period" class="bg-surface border border-border rounded-card p-4 sm:p-5 space-y-4">
+  <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+    <nav aria-label="Preset periods" class="flex flex-wrap items-center gap-2">
+      <a
+        href="{% url 'dashboard:technicians' %}?period=7d"
+        {% if selected_period == "7d" %}aria-current="page"{% endif %}
+        class="px-3.5 py-2 rounded-control text-sm border transition-colors duration-150 {% if selected_period == '7d' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+      >
+        7 days
+      </a>
+      <a
+        href="{% url 'dashboard:technicians' %}?period=30d"
+        {% if selected_period == "30d" %}aria-current="page"{% endif %}
+        class="px-3.5 py-2 rounded-control text-sm border transition-colors duration-150 {% if selected_period == '30d' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+      >
+        30 days
+      </a>
+      <a
+        href="{% url 'dashboard:technicians' %}?period=this_month"
+        {% if selected_period == "this_month" %}aria-current="page"{% endif %}
+        class="px-3.5 py-2 rounded-control text-sm border transition-colors duration-150 {% if selected_period == 'this_month' %}bg-accent-soft text-accent border-accent font-medium{% else %}bg-surface text-muted border-border hover:text-ink hover:bg-bg{% endif %}"
+      >
+        This month
+      </a>
+    </nav>
+
+    <form method="get" action="{% url 'dashboard:technicians' %}" class="flex flex-wrap items-end gap-3">
+      <input type="hidden" name="period" value="custom">
+      <div class="space-y-1">
+        <label for="id_tech_date_from" class="block text-xs font-medium text-muted">From</label>
+        <input
+          id="id_tech_date_from"
+          type="date"
+          name="date_from"
+          value="{{ date_from }}"
+          class="px-3 py-1.5 rounded-control border border-border bg-surface text-sm text-ink"
+        >
+      </div>
+      <div class="space-y-1">
+        <label for="id_tech_date_to" class="block text-xs font-medium text-muted">To</label>
+        <input
+          id="id_tech_date_to"
+          type="date"
+          name="date_to"
+          value="{{ date_to }}"
+          class="px-3 py-1.5 rounded-control border border-border bg-surface text-sm text-ink"
+        >
+      </div>
+      <button
+        type="submit"
+        class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        Apply
+      </button>
+    </form>
+  </div>
+
+  <p class="text-xs text-muted">
+    Period metrics for <span class="font-medium text-ink">{{ date_from }}</span> to
+    <span class="font-medium text-ink">{{ date_to }}</span> (Asia/Manila)
+  </p>
+</section>
+
+<section aria-label="Active technicians" class="bg-surface border border-border rounded-card overflow-hidden">
+  <div class="px-5 py-4 border-b border-border space-y-0.5">
+    <h2 class="text-base font-semibold text-ink">Active technicians</h2>
+    <p class="text-xs text-muted">Current open jobs, monthly completions, and turnaround in the selected period</p>
+  </div>
+
+  {% if technician_rows %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead>
+        <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+          <th scope="col" class="px-5 py-3">Technician</th>
+          <th scope="col" class="px-5 py-3">Email</th>
+          <th scope="col" class="px-5 py-3 text-right">Open jobs</th>
+          <th scope="col" class="px-5 py-3 text-right">Completed this month</th>
+          <th scope="col" class="px-5 py-3 text-right">Completed in period</th>
+          <th scope="col" class="px-5 py-3 text-right">Avg turnaround</th>
+          <th scope="col" class="px-5 py-3 text-right">Requests</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-border text-sm">
+        {% for row in technician_rows %}
+        <tr class="hover:bg-bg transition-colors duration-150">
+          <td class="px-5 py-3.5">
+            <a
+              href="{% url 'dashboard:requests' %}?technician={{ row.user.pk }}"
+              class="font-medium text-accent hover:underline"
+            >
+              {{ row.user.get_full_name|default:row.user.email }}
+            </a>
+            {% if row.user.department %}
+              <p class="text-xs text-muted">{{ row.user.department }}</p>
+            {% endif %}
+          </td>
+          <td class="px-5 py-3.5 text-muted whitespace-nowrap">{{ row.user.email }}</td>
+          <td class="px-5 py-3.5 text-right font-medium text-ink tabular-nums">{{ row.open_jobs }}</td>
+          <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ row.completed_this_month }}</td>
+          <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ row.completed_in_range }}</td>
+          <td class="px-5 py-3.5 text-right text-muted tabular-nums whitespace-nowrap">
+            {% if row.average_turnaround_hours is None %}
+              —
+            {% else %}
+              {{ row.average_turnaround_hours }} h
+            {% endif %}
+          </td>
+          <td class="px-5 py-3.5 text-right whitespace-nowrap">
+            <a
+              href="{% url 'dashboard:requests' %}?technician={{ row.user.pk }}"
+              class="text-xs font-medium text-accent hover:underline"
+            >
+              View jobs
+            </a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="p-6">
+      {% include "partials/empty_state.html" with icon="users" title="No active technicians" description="Active maintenance technicians and their workload metrics will appear here." %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

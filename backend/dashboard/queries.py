@@ -1,10 +1,15 @@
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+
 from django.db.models import Count, Prefetch, Q
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from maintenance.filters import (
     PRIORITY_RANK_EXPRESSION,
     ServiceRequestFilterSet,
     ServiceRequestOrderingFilter,
+    parse_date_range,
 )
 from maintenance.models import (
     RequestAttachment,
@@ -13,7 +18,9 @@ from maintenance.models import (
     WorkLog,
 )
 
+INVALID_DATE_RANGE_MESSAGE = "Please enter a valid date range."
 INVALID_FILTERS_MESSAGE = "Please check the filters."
+MANILA_TZ = ZoneInfo("Asia/Manila")
 
 FILTER_PARAM_NAMES = (
     "status",
@@ -59,6 +66,65 @@ def sanitize_csv_cell(value) -> str:
     ):
         return f"'{text}"
     return text
+
+
+def resolve_period(params):
+    """Resolve 7d / 30d (default) / this_month / custom Manila date range safely."""
+    today = timezone.localtime(timezone.now(), MANILA_TZ).date()
+    default_from = (today - timedelta(days=29)).isoformat()
+    default_to = today.isoformat()
+
+    period = (params.get("period") or "").strip()
+    raw_from = (params.get("date_from") or "").strip()
+    raw_to = (params.get("date_to") or "").strip()
+    alerts = []
+
+    if period == "custom" or raw_from or raw_to:
+        if not raw_from and not raw_to:
+            alerts.append({"level": "error", "message": INVALID_DATE_RANGE_MESSAGE})
+            return "30d", default_from, default_to, "Last 30 days", alerts
+        try:
+            start_dt, end_dt = parse_date_range(raw_from or None, raw_to or None)
+            if end_dt is None:
+                _, end_dt = parse_date_range(None, today.isoformat())
+            if start_dt is None:
+                end_day = timezone.localtime(end_dt, MANILA_TZ).date()
+                start_dt, _ = parse_date_range(
+                    (end_day - timedelta(days=29)).isoformat(), None
+                )
+            resolved_from = timezone.localtime(start_dt, MANILA_TZ).date().isoformat()
+            resolved_to = timezone.localtime(end_dt, MANILA_TZ).date().isoformat()
+            parse_date_range(resolved_from, resolved_to)
+            return (
+                "custom",
+                resolved_from,
+                resolved_to,
+                f"{resolved_from} to {resolved_to}",
+                alerts,
+            )
+        except (DRFValidationError, ValueError):
+            alerts.append({"level": "error", "message": INVALID_DATE_RANGE_MESSAGE})
+            return "30d", default_from, default_to, "Last 30 days", alerts
+
+    if period == "7d":
+        return (
+            "7d",
+            (today - timedelta(days=6)).isoformat(),
+            today.isoformat(),
+            "Last 7 days",
+            alerts,
+        )
+
+    if period == "this_month":
+        return (
+            "this_month",
+            today.replace(day=1).isoformat(),
+            today.isoformat(),
+            "This month",
+            alerts,
+        )
+
+    return "30d", default_from, default_to, "Last 30 days", alerts
 
 
 def _validate_single_filter(base_qs, key: str, raw_value: str) -> bool:
