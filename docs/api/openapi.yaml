@@ -1,0 +1,2174 @@
+openapi: 3.0.3
+info:
+  title: Campus Facility Maintenance API
+  version: 1.0.0
+  description: REST API for reporting, assigning, tracking, and resolving campus maintenance
+    requests.
+paths:
+  /api/v1/auth/change-password/:
+    post:
+      operationId: api_v1_auth_change_password_create
+      summary: Change password and rotate authentication token
+      tags:
+      - Auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+          description: ''
+  /api/v1/auth/login/:
+    post:
+      operationId: api_v1_auth_login_create
+      summary: Authenticate with email and password
+      tags:
+      - Auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              LoginRequest:
+                value:
+                  email: requester1@campusfix.test
+                  password: your-demo-password
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                LoginSuccess:
+                  value:
+                    token: 9944b09199c62bcf9418ad846dd0e4bbdfc6ee4b
+                    expires_at: '2026-11-23T16:30:00+08:00'
+                    user:
+                      id: 4
+                      email: requester1@campusfix.test
+                      first_name: Andrea
+                      last_name: Cruz
+                      role: requester
+                      phone: 09171000004
+                      department: College of Science
+          description: ''
+        '401':
+          description: Invalid email or password (`auth_failed`).
+        '429':
+          description: Too many login attempts (`throttled`).
+  /api/v1/auth/logout/:
+    post:
+      operationId: api_v1_auth_logout_create
+      summary: Log out and delete the current token
+      tags:
+      - Auth
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: Token deleted.
+  /api/v1/auth/me/:
+    get:
+      operationId: api_v1_auth_me_retrieve
+      summary: Retrieve current user profile
+      tags:
+      - Auth
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserMe'
+          description: ''
+    patch:
+      operationId: api_v1_auth_me_partial_update
+      summary: Update current user profile (name, phone, department)
+      tags:
+      - Auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedUserMeRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedUserMeRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedUserMeRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserMe'
+          description: ''
+  /api/v1/buildings/:
+    get:
+      operationId: api_v1_buildings_list
+      summary: List active buildings
+      tags:
+      - Lookups
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Building'
+          description: ''
+  /api/v1/categories/:
+    get:
+      operationId: api_v1_categories_list
+      summary: List active maintenance categories
+      tags:
+      - Lookups
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+          description: ''
+  /api/v1/notifications/:
+    get:
+      operationId: api_v1_notifications_list
+      summary: List notifications for the current user
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      tags:
+      - Notifications
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedNotificationList'
+          description: ''
+  /api/v1/notifications/{id}/read/:
+    post:
+      operationId: api_v1_notifications_read_create
+      summary: Mark a single notification as read
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Notifications
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notification'
+          description: ''
+  /api/v1/notifications/read-all/:
+    post:
+      operationId: api_v1_notifications_read_all_create
+      summary: Mark all notifications for the current user as read
+      tags:
+      - Notifications
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadCount'
+          description: ''
+  /api/v1/notifications/unread-count/:
+    get:
+      operationId: api_v1_notifications_unread_count_retrieve
+      summary: Get unread notification count for the current user
+      tags:
+      - Notifications
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadCount'
+          description: ''
+  /api/v1/reports/by-building/:
+    get:
+      operationId: api_v1_reports_by_building_list
+      summary: Service request counts grouped by building within date range (admin
+        only)
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+        description: 'Start bound: YYYY-MM-DD (00:00:00 Asia/Manila) or ISO datetime.'
+      - in: query
+        name: date_to
+        schema:
+          type: string
+        description: 'End bound: YYYY-MM-DD (23:59:59.999999 Asia/Manila) or ISO datetime.'
+      tags:
+      - Reports
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BuildingReportItem'
+          description: ''
+  /api/v1/reports/by-category/:
+    get:
+      operationId: api_v1_reports_by_category_list
+      summary: Service request counts grouped by category within date range (admin
+        only)
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+        description: 'Start bound: YYYY-MM-DD (00:00:00 Asia/Manila) or ISO datetime.'
+      - in: query
+        name: date_to
+        schema:
+          type: string
+        description: 'End bound: YYYY-MM-DD (23:59:59.999999 Asia/Manila) or ISO datetime.'
+      tags:
+      - Reports
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CategoryReportItem'
+          description: ''
+  /api/v1/reports/summary/:
+    get:
+      operationId: api_v1_reports_summary_retrieve
+      summary: Current backlog snapshot and date-range summary report (admin only)
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+        description: 'Start bound: YYYY-MM-DD (00:00:00 Asia/Manila) or ISO datetime.'
+      - in: query
+        name: date_to
+        schema:
+          type: string
+        description: 'End bound: YYYY-MM-DD (23:59:59.999999 Asia/Manila) or ISO datetime.'
+      tags:
+      - Reports
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryReport'
+          description: ''
+  /api/v1/reports/turnaround/:
+    get:
+      operationId: api_v1_reports_turnaround_retrieve
+      summary: Average and median turnaround hours for completed requests (admin only)
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+        description: 'Start bound: YYYY-MM-DD (00:00:00 Asia/Manila) or ISO datetime.'
+      - in: query
+        name: date_to
+        schema:
+          type: string
+        description: 'End bound: YYYY-MM-DD (23:59:59.999999 Asia/Manila) or ISO datetime.'
+      tags:
+      - Reports
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnaroundReport'
+          description: ''
+  /api/v1/reports/workload/:
+    get:
+      operationId: api_v1_reports_workload_list
+      summary: 'Technician workload report: current open jobs, completed this month,
+        and completed in range (admin only)'
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+        description: 'Start bound: YYYY-MM-DD (00:00:00 Asia/Manila) or ISO datetime.'
+      - in: query
+        name: date_to
+        schema:
+          type: string
+        description: 'End bound: YYYY-MM-DD (23:59:59.999999 Asia/Manila) or ISO datetime.'
+      tags:
+      - Reports
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkloadReportItem'
+          description: ''
+  /api/v1/requests/:
+    get:
+      operationId: api_v1_requests_list
+      parameters:
+      - in: query
+        name: building
+        schema:
+          type: number
+      - in: query
+        name: category
+        schema:
+          type: number
+      - in: query
+        name: created_after
+        schema:
+          type: string
+      - in: query
+        name: created_before
+        schema:
+          type: string
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - in: query
+        name: priority
+        schema:
+          type: string
+          enum:
+          - high
+          - low
+          - medium
+          - urgent
+        description: |-
+          * `low` - Low
+          * `medium` - Medium
+          * `high` - High
+          * `urgent` - Urgent
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - assigned
+          - closed
+          - completed
+          - in_progress
+          - submitted
+          - under_review
+        description: |-
+          * `submitted` - Submitted
+          * `under_review` - Under Review
+          * `assigned` - Assigned
+          * `in_progress` - In Progress
+          * `completed` - Completed
+          * `closed` - Closed
+      - in: query
+        name: technician
+        schema:
+          type: number
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedServiceRequestListList'
+          description: ''
+    post:
+      operationId: api_v1_requests_create
+      summary: Create a new maintenance service request (requester only)
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceRequestCreateRequest'
+            examples:
+              CreateServiceRequest:
+                value:
+                  category: 1
+                  building: 2
+                  room: 5
+                  title: Flickering fluorescent light over Row B
+                  description: Two tubes flicker and buzz loudly whenever switched
+                    on.
+                  priority: medium
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ServiceRequestCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ServiceRequestCreateRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+        '400':
+          description: Validation error (`validation_error`).
+        '403':
+          description: Forbidden for non-requesters (`permission_denied`).
+  /api/v1/requests/{id}/attachments/:
+    get:
+      operationId: api_v1_requests_attachments_list
+      summary: List photo attachments for a request
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: query
+        name: kind
+        schema:
+          type: string
+          enum:
+          - after
+          - before
+          - evidence
+        description: |-
+          * `evidence` - Evidence
+          * `before` - Before
+          * `after` - After
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - in: query
+        name: uploaded_by
+        schema:
+          type: number
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRequestAttachmentList'
+          description: ''
+    post:
+      operationId: api_v1_requests_attachments_create
+      summary: Upload a photo attachment for a request (JPEG, PNG, WebP up to 5 MB;
+        max 5 per kind)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RequestAttachmentUploadRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestAttachment'
+          description: ''
+        '400':
+          description: Invalid file or limit exceeded (`file_invalid`).
+  /api/v1/requests/{id}/history/:
+    get:
+      operationId: api_v1_requests_history_list
+      summary: List append-only status history entries for a request
+      parameters:
+      - in: query
+        name: changed_by
+        schema:
+          type: number
+      - in: query
+        name: created_after
+        schema:
+          type: string
+      - in: query
+        name: created_before
+        schema:
+          type: string
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: to_status
+        schema:
+          type: string
+          enum:
+          - assigned
+          - closed
+          - completed
+          - in_progress
+          - submitted
+          - under_review
+        description: |-
+          * `submitted` - Submitted
+          * `under_review` - Under Review
+          * `assigned` - Assigned
+          * `in_progress` - In Progress
+          * `completed` - Completed
+          * `closed` - Closed
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStatusHistoryList'
+          description: ''
+  /api/v1/requests/{id}/worklogs/:
+    get:
+      operationId: api_v1_requests_worklogs_list
+      summary: List technician work logs for a request
+      parameters:
+      - in: query
+        name: created_after
+        schema:
+          type: string
+      - in: query
+        name: created_before
+        schema:
+          type: string
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedWorkLogList'
+          description: ''
+    post:
+      operationId: api_v1_requests_worklogs_create
+      summary: Record a technician work log entry for an in_progress request
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkLogCreateRequest'
+            examples:
+              CreateWorkLog:
+                value:
+                  notes: Isolated circuit breaker and replaced faulty starter.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/WorkLogCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/WorkLogCreateRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkLog'
+          description: ''
+  /api/v1/requests/{id}/:
+    get:
+      operationId: api_v1_requests_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+    patch:
+      operationId: api_v1_requests_partial_update
+      summary: Edit a submitted service request (owning requester only while status=submitted)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedServiceRequestUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedServiceRequestUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedServiceRequestUpdateRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/acknowledge/:
+    post:
+      operationId: api_v1_requests_acknowledge_create
+      summary: Acknowledge resolution and close a completed request (owning requester)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+            examples:
+              AcknowledgeResolution:
+                value:
+                  note: Confirmed repaired and working properly.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/assign/:
+    post:
+      operationId: api_v1_requests_assign_create
+      summary: Assign an under_review request to an active technician (admin only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignActionRequest'
+            examples:
+              AssignRequest:
+                value:
+                  technician: 2
+                  priority: high
+                  note: Please inspect before afternoon laboratory class.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssignActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssignActionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/close/:
+    post:
+      operationId: api_v1_requests_close_create
+      summary: Close a completed request (admin only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+            examples:
+              CloseRequest:
+                value:
+                  note: Verified completion during facility inspection.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/complete/:
+    post:
+      operationId: api_v1_requests_complete_create
+      summary: Mark an in_progress request as completed (assigned technician; requires
+        completion_notes and >=1 'after' photo)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteActionRequest'
+            examples:
+              CompleteRequest:
+                value:
+                  completion_notes: Replaced ballast and two T8 LED tubes; verified
+                    normal operation.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompleteActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompleteActionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/review/:
+    post:
+      operationId: api_v1_requests_review_create
+      summary: Transition request from submitted to under_review (admin only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewActionRequest'
+            examples:
+              ReviewRequest:
+                value:
+                  note: Verified location and scope with department.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReviewActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReviewActionRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/set-priority/:
+    post:
+      operationId: api_v1_requests_set_priority_create
+      summary: Change request priority and record a StatusHistory audit entry (admin
+        only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPriorityActionRequest'
+            examples:
+              SetPriority:
+                value:
+                  priority: urgent
+                  note: Escalated due to afternoon examination schedule.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SetPriorityActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SetPriorityActionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/start/:
+    post:
+      operationId: api_v1_requests_start_create
+      summary: Start work on an assigned request (assigned technician only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+            examples:
+              StartWork:
+                value:
+                  note: Arrived on site and started inspection.
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OptionalNoteRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/rooms/:
+    get:
+      operationId: api_v1_rooms_list
+      summary: List active rooms (optionally filtered by building ID)
+      parameters:
+      - in: query
+        name: building
+        schema:
+          type: integer
+        description: Filter rooms by building ID.
+      tags:
+      - Lookups
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Room'
+          description: ''
+  /api/v1/technicians/:
+    get:
+      operationId: api_v1_technicians_list
+      summary: List active technicians with workload counts (admin only)
+      tags:
+      - Technicians
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TechnicianWorkload'
+          description: ''
+  /health/:
+    get:
+      operationId: health_retrieve
+      summary: Unauthenticated service and database health check
+      tags:
+      - Auth
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+          description: Database unavailable.
+components:
+  schemas:
+    AssignActionRequest:
+      type: object
+      properties:
+        technician:
+          type: integer
+        priority:
+          oneOf:
+          - $ref: '#/components/schemas/ServiceRequestPriorityEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        note:
+          type: string
+          default: ''
+      required:
+      - technician
+    BlankEnum:
+      enum:
+      - ''
+    Building:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+      required:
+      - code
+      - id
+      - name
+    BuildingReportItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        total:
+          type: integer
+          readOnly: true
+        pending_count:
+          type: integer
+          readOnly: true
+        in_progress_count:
+          type: integer
+          readOnly: true
+        unresolved_count:
+          type: integer
+          readOnly: true
+        completed_count:
+          type: integer
+          readOnly: true
+      required:
+      - code
+      - completed_count
+      - id
+      - in_progress_count
+      - is_active
+      - name
+      - pending_count
+      - total
+      - unresolved_count
+    Category:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+      required:
+      - id
+      - name
+    CategoryReportItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        total:
+          type: integer
+          readOnly: true
+        pending_count:
+          type: integer
+          readOnly: true
+        in_progress_count:
+          type: integer
+          readOnly: true
+        unresolved_count:
+          type: integer
+          readOnly: true
+        completed_count:
+          type: integer
+          readOnly: true
+      required:
+      - completed_count
+      - id
+      - in_progress_count
+      - is_active
+      - name
+      - pending_count
+      - total
+      - unresolved_count
+    ChangePasswordRequest:
+      type: object
+      properties:
+        old_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - new_password
+      - old_password
+    CompleteActionRequest:
+      type: object
+      properties:
+        completion_notes:
+          type: string
+          minLength: 1
+        note:
+          type: string
+          default: ''
+      required:
+      - completion_notes
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+        database:
+          type: string
+      required:
+      - database
+      - status
+    KindEnum:
+      enum:
+      - evidence
+      - before
+      - after
+      type: string
+      description: |-
+        * `evidence` - Evidence
+        * `before` - Before
+        * `after` - After
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          minLength: 1
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - email
+      - password
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/UserMe'
+      required:
+      - expires_at
+      - token
+      - user
+    Notification:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        request:
+          type: integer
+          readOnly: true
+          nullable: true
+        reference_no:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        message:
+          type: string
+          readOnly: true
+        is_read:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - is_read
+      - message
+      - reference_no
+      - request
+      - title
+    OptionalNoteRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          default: ''
+    PaginatedNotificationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+    PaginatedRequestAttachmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestAttachment'
+    PaginatedServiceRequestListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceRequestList'
+    PaginatedStatusHistoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatusHistory'
+    PaginatedWorkLogList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkLog'
+    PatchedServiceRequestUpdateRequest:
+      type: object
+      properties:
+        category:
+          type: integer
+        building:
+          type: integer
+        room:
+          type: integer
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          minLength: 1
+        priority:
+          $ref: '#/components/schemas/ServiceRequestPriorityEnum'
+    PatchedUserMeRequest:
+      type: object
+      properties:
+        first_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        last_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type: string
+          maxLength: 20
+        department:
+          type: string
+          maxLength: 120
+    RequestAttachment:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        request:
+          type: integer
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/KindEnum'
+          readOnly: true
+        file_url:
+          type: string
+          readOnly: true
+        uploaded_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - file_url
+      - id
+      - kind
+      - request
+      - uploaded_by
+    RequestAttachmentUploadRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+        kind:
+          $ref: '#/components/schemas/KindEnum'
+      required:
+      - file
+      - kind
+    ReviewActionRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          default: ''
+    RoleEnum:
+      enum:
+      - requester
+      - technician
+      - admin
+      type: string
+      description: |-
+        * `requester` - Requester
+        * `technician` - Technician
+        * `admin` - Administrator
+    Room:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        building:
+          type: integer
+          readOnly: true
+        building_name:
+          type: string
+          readOnly: true
+        building_code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        floor:
+          type: string
+          readOnly: true
+      required:
+      - building
+      - building_code
+      - building_name
+      - floor
+      - id
+      - name
+    ServiceRequestCreateRequest:
+      type: object
+      properties:
+        category:
+          type: integer
+        building:
+          type: integer
+        room:
+          type: integer
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          minLength: 1
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/ServiceRequestPriorityEnum'
+          default: medium
+      required:
+      - building
+      - category
+      - description
+      - title
+    ServiceRequestDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        reference_no:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ServiceRequestStatusEnum'
+          readOnly: true
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/ServiceRequestPriorityEnum'
+          readOnly: true
+        category:
+          allOf:
+          - $ref: '#/components/schemas/Category'
+          readOnly: true
+        building:
+          allOf:
+          - $ref: '#/components/schemas/Building'
+          readOnly: true
+        room:
+          allOf:
+          - $ref: '#/components/schemas/Room'
+          readOnly: true
+        requester:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        technician:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        assigned_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        review_note:
+          type: string
+          readOnly: true
+        completion_notes:
+          type: string
+          readOnly: true
+        assigned_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        acknowledged_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestAttachment'
+          readOnly: true
+        work_logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkLog'
+          readOnly: true
+        status_history:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatusHistory'
+          readOnly: true
+        available_actions:
+          type: array
+          items:
+            type: string
+          readOnly: true
+      required:
+      - acknowledged_at
+      - assigned_at
+      - assigned_by
+      - attachments
+      - available_actions
+      - building
+      - category
+      - closed_at
+      - completed_at
+      - completion_notes
+      - created_at
+      - description
+      - id
+      - priority
+      - reference_no
+      - requester
+      - review_note
+      - room
+      - started_at
+      - status
+      - status_history
+      - technician
+      - title
+      - updated_at
+      - work_logs
+    ServiceRequestList:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        reference_no:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ServiceRequestStatusEnum'
+          readOnly: true
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/ServiceRequestPriorityEnum'
+          readOnly: true
+        category:
+          allOf:
+          - $ref: '#/components/schemas/Category'
+          readOnly: true
+        building:
+          allOf:
+          - $ref: '#/components/schemas/Building'
+          readOnly: true
+        room:
+          allOf:
+          - $ref: '#/components/schemas/Room'
+          readOnly: true
+        requester:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        technician:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - building
+      - category
+      - created_at
+      - id
+      - priority
+      - reference_no
+      - requester
+      - room
+      - status
+      - technician
+      - title
+      - updated_at
+    ServiceRequestPriorityEnum:
+      enum:
+      - low
+      - medium
+      - high
+      - urgent
+      type: string
+      description: |-
+        * `low` - Low
+        * `medium` - Medium
+        * `high` - High
+        * `urgent` - Urgent
+    ServiceRequestStatusEnum:
+      enum:
+      - submitted
+      - under_review
+      - assigned
+      - in_progress
+      - completed
+      - closed
+      type: string
+      description: |-
+        * `submitted` - Submitted
+        * `under_review` - Under Review
+        * `assigned` - Assigned
+        * `in_progress` - In Progress
+        * `completed` - Completed
+        * `closed` - Closed
+    SetPriorityActionRequest:
+      type: object
+      properties:
+        priority:
+          $ref: '#/components/schemas/ServiceRequestPriorityEnum'
+        note:
+          type: string
+          default: ''
+      required:
+      - priority
+    StatusHistory:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        request:
+          type: integer
+          readOnly: true
+        from_status:
+          allOf:
+          - $ref: '#/components/schemas/ServiceRequestStatusEnum'
+          readOnly: true
+        to_status:
+          allOf:
+          - $ref: '#/components/schemas/ServiceRequestStatusEnum'
+          readOnly: true
+        changed_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        note:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - changed_by
+      - created_at
+      - from_status
+      - id
+      - note
+      - request
+      - to_status
+    SummaryCurrentBlock:
+      type: object
+      properties:
+        pending_count:
+          type: integer
+        in_progress_count:
+          type: integer
+        unresolved_count:
+          type: integer
+        oldest_unresolved:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceRequestList'
+      required:
+      - in_progress_count
+      - oldest_unresolved
+      - pending_count
+      - unresolved_count
+    SummaryRangeBlock:
+      type: object
+      properties:
+        created_in_range:
+          type: integer
+        completed_in_range:
+          type: integer
+        unresolved_count:
+          type: integer
+        completed_count:
+          type: integer
+        by_status:
+          type: object
+          additionalProperties:
+            type: integer
+      required:
+      - by_status
+      - completed_count
+      - completed_in_range
+      - created_in_range
+      - unresolved_count
+    SummaryReport:
+      type: object
+      properties:
+        current:
+          $ref: '#/components/schemas/SummaryCurrentBlock'
+        range:
+          $ref: '#/components/schemas/SummaryRangeBlock'
+      required:
+      - current
+      - range
+    TechnicianWorkload:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+          title: Email address
+        first_name:
+          type: string
+          readOnly: true
+        last_name:
+          type: string
+          readOnly: true
+        phone:
+          type: string
+          readOnly: true
+        department:
+          type: string
+          readOnly: true
+        open_jobs:
+          type: integer
+          readOnly: true
+        completed_this_month:
+          type: integer
+          readOnly: true
+      required:
+      - completed_this_month
+      - department
+      - email
+      - first_name
+      - id
+      - last_name
+      - open_jobs
+      - phone
+    TokenResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+      required:
+      - expires_at
+      - token
+    TurnaroundMetricBlock:
+      type: object
+      properties:
+        count:
+          type: integer
+        average_hours:
+          type: number
+          format: double
+          nullable: true
+        median_hours:
+          type: number
+          format: double
+          nullable: true
+      required:
+      - average_hours
+      - count
+      - median_hours
+    TurnaroundReport:
+      type: object
+      properties:
+        created_to_completed:
+          $ref: '#/components/schemas/TurnaroundMetricBlock'
+        assigned_to_completed:
+          $ref: '#/components/schemas/TurnaroundMetricBlock'
+      required:
+      - assigned_to_completed
+      - created_to_completed
+    UnreadCount:
+      type: object
+      properties:
+        unread_count:
+          type: integer
+      required:
+      - unread_count
+    UserBrief:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+          title: Email address
+        first_name:
+          type: string
+          readOnly: true
+        last_name:
+          type: string
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+      required:
+      - email
+      - first_name
+      - full_name
+      - id
+      - last_name
+      - role
+    UserMe:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+          title: Email address
+        first_name:
+          type: string
+          maxLength: 150
+        last_name:
+          type: string
+          maxLength: 150
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+        phone:
+          type: string
+          maxLength: 20
+        department:
+          type: string
+          maxLength: 120
+      required:
+      - email
+      - first_name
+      - id
+      - last_name
+      - role
+    WorkLog:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        request:
+          type: integer
+          readOnly: true
+        technician:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - notes
+      - request
+      - technician
+    WorkLogCreateRequest:
+      type: object
+      properties:
+        notes:
+          type: string
+          minLength: 1
+      required:
+      - notes
+    WorkloadReportItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+          title: Email address
+        first_name:
+          type: string
+          readOnly: true
+        last_name:
+          type: string
+          readOnly: true
+        phone:
+          type: string
+          readOnly: true
+        department:
+          type: string
+          readOnly: true
+        open_jobs:
+          type: integer
+          readOnly: true
+        completed_this_month:
+          type: integer
+          readOnly: true
+        completed_in_range:
+          type: integer
+          readOnly: true
+      required:
+      - completed_in_range
+      - completed_this_month
+      - department
+      - email
+      - first_name
+      - id
+      - last_name
+      - open_jobs
+      - phone
+  securitySchemes:
+    tokenAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Token-based authentication with required prefix "Token"
+tags:
+- name: Auth
+  description: Authentication, session profile, and password management.
+- name: Lookups
+  description: Active campus buildings, rooms, and categories.
+- name: Requests
+  description: Service requests, workflow transitions, attachments, work logs, and
+    history.
+- name: Technicians
+  description: Technician workload summary for administrators.
+- name: Notifications
+  description: In-app user notifications and unread badge counts.
+- name: Reports
+  description: Administrative maintenance reports and turnaround metrics.

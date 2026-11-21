@@ -160,6 +160,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "Requests", "description": "Service requests, workflow transitions, attachments, work logs, and history."},
         {"name": "Technicians", "description": "Technician workload summary for administrators."},
         {"name": "Notifications", "description": "In-app user notifications and unread badge counts."},
+        {"name": "Reports", "description": "Administrative maintenance reports and turnaround metrics."},
     ],
     "ENUM_NAME_OVERRIDES": {
         "ServiceRequestStatusEnum": "maintenance.models.ServiceRequest.Status",

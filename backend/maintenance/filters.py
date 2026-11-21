@@ -14,16 +14,32 @@ def _parse_bound(value, *, end_of_day=False, field_name="date"):
         return None
     raw = str(value).strip()
     manila_tz = timezone.get_current_timezone()
-    d = parse_date(raw)
+    try:
+        d = parse_date(raw)
+    except ValueError:
+        d = None
     if d is not None:
         t = time(23, 59, 59, 999999) if end_of_day else time(0, 0, 0)
         return timezone.make_aware(datetime.combine(d, t), manila_tz)
-    dt = parse_datetime(raw)
+    try:
+        dt = parse_datetime(raw)
+    except ValueError:
+        dt = None
     if dt is not None:
         if timezone.is_naive(dt):
             dt = timezone.make_aware(dt, manila_tz)
         return dt
     raise ValidationError({field_name: ["Enter a valid ISO date or datetime."]})
+
+
+def parse_date_range(date_from=None, date_to=None):
+    start_dt = _parse_bound(date_from, end_of_day=False, field_name="date_from")
+    end_dt = _parse_bound(date_to, end_of_day=True, field_name="date_to")
+    if start_dt is not None and end_dt is not None and start_dt > end_dt:
+        raise ValidationError(
+            {"date_from": ["date_from must not be after date_to."]}
+        )
+    return start_dt, end_dt
 
 
 class CreatedRangeFilterSet(django_filters.FilterSet):

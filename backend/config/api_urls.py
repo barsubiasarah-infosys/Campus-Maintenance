@@ -27,6 +27,13 @@ from notifications.views import (
     NotificationReadView,
     NotificationUnreadCountView,
 )
+from reports.views import (
+    ByBuildingReportView,
+    ByCategoryReportView,
+    SummaryReportView,
+    TurnaroundReportView,
+    WorkloadReportView,
+)
 
 router = DefaultRouter()
 router.register("requests", ServiceRequestViewSet, basename="service-request")
@@ -75,6 +82,31 @@ v1_urlpatterns = [
         "notifications/<int:pk>/read/",
         NotificationReadView.as_view(),
         name="api-notifications-read",
+    ),
+    path(
+        "reports/summary/",
+        SummaryReportView.as_view(),
+        name="api-reports-summary",
+    ),
+    path(
+        "reports/workload/",
+        WorkloadReportView.as_view(),
+        name="api-reports-workload",
+    ),
+    path(
+        "reports/turnaround/",
+        TurnaroundReportView.as_view(),
+        name="api-reports-turnaround",
+    ),
+    path(
+        "reports/by-category/",
+        ByCategoryReportView.as_view(),
+        name="api-reports-by-category",
+    ),
+    path(
+        "reports/by-building/",
+        ByBuildingReportView.as_view(),
+        name="api-reports-by-building",
     ),
     path(
         "requests/<int:id>/history/",

@@ -1,0 +1,643 @@
+{
+  "info": {
+    "_postman_id": "7f3a1c20-8b4d-4e9a-9c52-1d2e3f4a5b6c",
+    "name": "CampusFix Maintenance API (v1)",
+    "description": "End-to-end collection for the Campus Facility Maintenance and Service Request Management System REST API.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Requester Role (Submit, Edit, Evidence, Acknowledge)",
+      "item": [
+        {
+          "name": "1.1 Requester Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    pm.environment.set('requester_token', data.token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"requester1@campusfix.test\",\n  \"password\": \"CampusFix2026!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "login", ""]
+            }
+          }
+        },
+        {
+          "name": "1.2 Get Requester Profile (Me)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "me", ""]
+            }
+          }
+        },
+        {
+          "name": "1.3 List Active Buildings",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/buildings/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "buildings", ""]
+            }
+          }
+        },
+        {
+          "name": "1.4 List Active Rooms by Building",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/rooms/?building=1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "rooms", ""],
+              "query": [
+                {
+                  "key": "building",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "1.5 List Active Categories",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/categories/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "categories", ""]
+            }
+          }
+        },
+        {
+          "name": "1.6 Create Service Request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const data = pm.response.json();",
+                  "    pm.environment.set('request_id', String(data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category\": 1,\n  \"building\": 1,\n  \"room\": 1,\n  \"title\": \"Flickering fluorescent fixture near entrance\",\n  \"description\": \"Two overhead tubes buzz and flicker continuously when switched on.\",\n  \"priority\": \"medium\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", ""]
+            }
+          }
+        },
+        {
+          "name": "1.7 Edit Submitted Request (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Flickering fluorescent fixture over front podium\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", ""]
+            }
+          }
+        },
+        {
+          "name": "1.8 Upload Evidence Photo (Multipart)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                },
+                {
+                  "key": "kind",
+                  "value": "evidence",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/attachments/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "attachments", ""]
+            }
+          }
+        },
+        {
+          "name": "1.9 Acknowledge Resolution (After Technician Completes)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Confirmed repaired and working properly. Thank you.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/acknowledge/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "acknowledge", ""]
+            }
+          }
+        },
+        {
+          "name": "1.10 Get Unread Notification Count",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{requester_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/notifications/unread-count/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "notifications", "unread-count", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Admin Role (Review, Assign, Priority, Reports)",
+      "item": [
+        {
+          "name": "2.1 Admin Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    pm.environment.set('admin_token', data.token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@campusfix.test\",\n  \"password\": \"CampusFix2026!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "login", ""]
+            }
+          }
+        },
+        {
+          "name": "2.2 Place Request Under Review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Verified room location and electrical scope.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/review/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "review", ""]
+            }
+          }
+        },
+        {
+          "name": "2.3 List Technicians with Workload",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/technicians/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "technicians", ""]
+            }
+          }
+        },
+        {
+          "name": "2.4 Assign Technician to Request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"technician\": 2,\n  \"priority\": \"high\",\n  \"note\": \"Assigned to Marco Santos for inspection.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/assign/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "assign", ""]
+            }
+          }
+        },
+        {
+          "name": "2.5 Set Request Priority (Audited)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priority\": \"urgent\",\n  \"note\": \"Escalated ahead of afternoon exam schedule.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/set-priority/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "set-priority", ""]
+            }
+          }
+        },
+        {
+          "name": "2.6 Summary Report",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reports/summary/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "reports", "summary", ""]
+            }
+          }
+        },
+        {
+          "name": "2.7 Turnaround Report",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reports/turnaround/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "reports", "turnaround", ""]
+            }
+          }
+        },
+        {
+          "name": "2.8 Technician Workload Report",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reports/workload/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "reports", "workload", ""]
+            }
+          }
+        },
+        {
+          "name": "2.9 Report by Category",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reports/by-category/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "reports", "by-category", ""]
+            }
+          }
+        },
+        {
+          "name": "2.10 Report by Building",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{admin_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reports/by-building/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "reports", "by-building", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Technician Role (Start, Log Work, Upload After Photo, Complete)",
+      "item": [
+        {
+          "name": "3.1 Technician Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    pm.environment.set('technician_token', data.token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"tech1@campusfix.test\",\n  \"password\": \"CampusFix2026!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "login", ""]
+            }
+          }
+        },
+        {
+          "name": "3.2 List Assigned Jobs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{technician_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", ""]
+            }
+          }
+        },
+        {
+          "name": "3.3 Start Work on Assigned Job",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{technician_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Arrived on site and isolated lighting circuit.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/start/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "start", ""]
+            }
+          }
+        },
+        {
+          "name": "3.4 Record Work Log Entry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{technician_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"notes\": \"Replaced faulty ballast and two T8 tubes; tested switch.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/worklogs/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "worklogs", ""]
+            }
+          }
+        },
+        {
+          "name": "3.5 Upload After Photo (Multipart - Required Before Complete)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                },
+                {
+                  "key": "kind",
+                  "value": "after",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/attachments/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "attachments", ""]
+            }
+          }
+        },
+        {
+          "name": "3.6 Complete Job",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Token {{technician_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"completion_notes\": \"Replaced ballast and both T8 LED tubes; verified normal lighting operation.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/requests/{{request_id}}/complete/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "requests", "{{request_id}}", "complete", ""]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
