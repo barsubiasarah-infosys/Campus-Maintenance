@@ -15,11 +15,13 @@ class SessionExpirationNotice {
     required this.reason,
     required this.code,
     required this.message,
+    this.expiredToken,
   });
 
   final SessionExpirationReason reason;
   final String code;
   final String message;
+  final String? expiredToken;
 }
 
 typedef SessionExpiredCallback = FutureOr<void> Function(
@@ -65,6 +67,7 @@ class AuthInterceptor extends Interceptor {
        );
 
   static const String _requestEpochExtraKey = '_campusfix_auth_epoch';
+  static const String _sentTokenExtraKey = '_campusfix_sent_token';
   static const String _authorizationHeader = 'Authorization';
 
   final SessionStore _sessionStore;
@@ -87,6 +90,7 @@ class AuthInterceptor extends Interceptor {
     // Never forward or attach Authorization headers to a different origin.
     if (!isSameHttpOrigin(_configuredBaseUri, requestUri)) {
       options.headers.remove(_authorizationHeader);
+      options.extra.remove(_sentTokenExtraKey);
       handler.next(options);
       return;
     }
@@ -94,6 +98,7 @@ class AuthInterceptor extends Interceptor {
     // Do not attach stale tokens to the exact POST auth/login/ endpoint.
     if (_isExactLoginRequest(options)) {
       options.headers.remove(_authorizationHeader);
+      options.extra.remove(_sentTokenExtraKey);
       handler.next(options);
       return;
     }
@@ -104,8 +109,10 @@ class AuthInterceptor extends Interceptor {
         _expirationNotified = false;
       }
       options.headers[_authorizationHeader] = 'Token $token';
+      options.extra[_sentTokenExtraKey] = token;
     } else {
       options.headers.remove(_authorizationHeader);
+      options.extra.remove(_sentTokenExtraKey);
     }
 
     options.extra[_requestEpochExtraKey] = _clearEpoch;
@@ -128,6 +135,7 @@ class AuthInterceptor extends Interceptor {
     final code = envelope?.code ?? ApiException.unknownErrorCode;
     final reason = _classifyReason(code);
     final requestEpoch = err.requestOptions.extra[_requestEpochExtraKey];
+    final sentToken = err.requestOptions.extra[_sentTokenExtraKey] as String?;
 
     if (!_isNotifyingCallback && !_expirationNotified) {
       await _enqueueSerial(() async {
@@ -135,6 +143,18 @@ class AuthInterceptor extends Interceptor {
           return;
         }
         if (requestEpoch is int && requestEpoch < _clearEpoch) {
+          return;
+        }
+
+        final currentStoredToken = await _sessionStore.readToken();
+        if (sentToken != null) {
+          // Stale 401 from an older session (or post-logout request): never
+          // erase a newer session's token or fire a false expiration notice.
+          if (currentStoredToken != sentToken) {
+            return;
+          }
+        } else if (currentStoredToken != null) {
+          // Request was sent unauthenticated before a new session was saved.
           return;
         }
 
@@ -153,6 +173,7 @@ class AuthInterceptor extends Interceptor {
                 reason: reason,
                 code: code,
                 message: ApiException.sessionExpiredMessage,
+                expiredToken: sentToken,
               ),
             );
           } on Object {

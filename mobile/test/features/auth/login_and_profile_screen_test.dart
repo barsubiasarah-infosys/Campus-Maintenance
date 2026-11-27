@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:campusfix/app.dart';
+import 'package:campusfix/core/network/api_client.dart';
 import 'package:campusfix/core/network/api_exception.dart';
+import 'package:campusfix/core/network/auth_interceptor.dart';
 import 'package:campusfix/features/auth/application/session_controller.dart';
 import 'package:campusfix/features/auth/application/session_state.dart';
 import 'package:campusfix/features/auth/data/auth_repository.dart';
@@ -17,11 +19,16 @@ import 'auth_fakes.dart';
 Widget _buildAuthTestApp({
   required SessionStore sessionStore,
   required AuthRepository authRepository,
+  SessionExpirationDispatcher? expirationDispatcher,
 }) {
   return ProviderScope(
     overrides: [
       sessionStorageProvider.overrideWithValue(sessionStore),
       authRepositoryProvider.overrideWithValue(authRepository),
+      if (expirationDispatcher != null)
+        sessionExpirationDispatcherProvider.overrideWithValue(
+          expirationDispatcher,
+        ),
     ],
     child: const CampusFixApp(),
   );
@@ -72,6 +79,74 @@ void main() {
           find.byKey(const Key('profile_sign_out_button')),
           findsOneWidget,
         );
+      },
+    );
+
+    testScreenAtRequiredViewports(
+      'AdminNoticeScreen renders without overflow at 1.3x text scale',
+      buildApp: () => _buildAuthTestApp(
+        sessionStore: SessionStorage.inMemory(
+          initialValues: const <String, String>{
+            SessionStorage.tokenKey: 'tok_admin_vp',
+            SessionStorage.expiresAtKey: kValidFutureExpiry,
+          },
+        ),
+        authRepository: FakeAuthRepository(
+          onFetchCurrentUser: () async => buildTestUser(
+            id: 1,
+            email: 'admin@campusfix.test',
+            firstName: 'Elena',
+            lastName: 'Soriano',
+            role: 'admin',
+          ),
+        ),
+      ),
+      verify: (tester, viewport) async {
+        expect(find.text('Please use the web dashboard.'), findsOneWidget);
+        expect(find.text('Sign out'), findsOneWidget);
+      },
+    );
+
+    testScreenAtRequiredViewports(
+      'UnknownRoleScreen renders without overflow at 1.3x text scale',
+      buildApp: () => _buildAuthTestApp(
+        sessionStore: SessionStorage.inMemory(
+          initialValues: const <String, String>{
+            SessionStorage.tokenKey: 'tok_unknown_vp',
+            SessionStorage.expiresAtKey: kValidFutureExpiry,
+          },
+        ),
+        authRepository: FakeAuthRepository(
+          onFetchCurrentUser: () async => buildTestUser(role: 'supervisor'),
+        ),
+      ),
+      verify: (tester, viewport) async {
+        expect(find.text('Access denied'), findsOneWidget);
+        expect(find.text('Sign out'), findsOneWidget);
+      },
+    );
+
+    testScreenAtRequiredViewports(
+      'SessionBootstrapScreen recoverable error state renders without overflow',
+      buildApp: () => _buildAuthTestApp(
+        sessionStore: SessionStorage.inMemory(
+          initialValues: const <String, String>{
+            SessionStorage.tokenKey: 'tok_boot_err',
+            SessionStorage.expiresAtKey: kValidFutureExpiry,
+          },
+        ),
+        authRepository: FakeAuthRepository(
+          onFetchCurrentUser: () async => throw ApiException(
+            statusCode: null,
+            code: ApiException.networkErrorCode,
+            message: ApiException.networkErrorMessage,
+          ),
+        ),
+      ),
+      verify: (tester, viewport) async {
+        expect(find.text('Unable to verify your session'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.text('Sign out'), findsOneWidget);
       },
     );
   });
@@ -406,6 +481,63 @@ void main() {
         expect(repo.logoutCalls, 1);
         expect(await storage.readToken(), isNull);
         expect(find.byKey(const Key('login_email_field')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'tears down open confirmation dialog cleanly if 401 session expiration fires mid-dialog',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final storage = SessionStorage.inMemory(
+          initialValues: const <String, String>{
+            SessionStorage.tokenKey: 'tok_mid_dialog',
+            SessionStorage.expiresAtKey: kValidFutureExpiry,
+          },
+        );
+        final dispatcher = SessionExpirationDispatcher();
+        final repo = FakeAuthRepository(
+          onFetchCurrentUser: () async => buildTestUser(),
+        );
+
+        await tester.pumpWidget(
+          _buildAuthTestApp(
+            sessionStore: storage,
+            authRepository: repo,
+            expirationDispatcher: dispatcher,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Profile'));
+        await tester.pumpAndSettle();
+
+        // Open the Sign-out confirmation dialog.
+        await tester.tap(find.byKey(const Key('profile_sign_out_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Are you sure you want to sign out of CampusFix?'),
+          findsOneWidget,
+        );
+
+        // Simulate M2 AuthInterceptor clearing credentials and notifying 401 while dialog is open.
+        await storage.clear();
+        await dispatcher.notify(
+          const SessionExpirationNotice(
+            reason: SessionExpirationReason.tokenExpired,
+            code: ApiException.tokenExpiredCode,
+            message: ApiException.sessionExpiredMessage,
+            expiredToken: 'tok_mid_dialog',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Dialog must not linger over LoginScreen and zero disposed-WidgetRef errors may occur!
+        expect(
+          find.text('Are you sure you want to sign out of CampusFix?'),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('login_email_field')), findsOneWidget);
+        expect(repo.logoutCalls, 0);
       },
     );
   });
