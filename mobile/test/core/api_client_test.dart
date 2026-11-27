@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -546,6 +547,96 @@ void main() {
         expect(notices, hasLength(2));
       },
     );
+
+    test('stale 401 from previous token or unauthenticated call never clears a newer token', () async {
+      final storage = SessionStorage.inMemory();
+      await storage.write(
+        token: 'token_user_a',
+        expiresAt: '2099-01-01T00:00:00Z',
+      );
+
+      final slowDispatched = Completer<void>();
+      final slowRequestGate = Completer<ResponseBody>();
+      final unauthDispatched = Completer<void>();
+      final unauthRequestGate = Completer<ResponseBody>();
+      final notices = <SessionExpirationNotice>[];
+
+      final adapter = FakeHttpClientAdapter((options) {
+        if (options.uri.path.endsWith('/slow/')) {
+          if (!slowDispatched.isCompleted) {
+            slowDispatched.complete();
+          }
+          return slowRequestGate.future;
+        }
+        if (options.uri.path.endsWith('/unauth-probe/')) {
+          if (!unauthDispatched.isCompleted) {
+            unauthDispatched.complete();
+          }
+          return unauthRequestGate.future;
+        }
+        return Future<ResponseBody>.value(
+          jsonResponse(<String, Object>{'ok': true}),
+        );
+      });
+
+      final client = ApiClient(
+        sessionStore: storage,
+        baseUrl: 'http://localhost:8000/api/v1',
+        isRelease: false,
+        httpClientAdapter: adapter,
+        onSessionExpired: notices.add,
+      );
+      addTearDown(client.close);
+
+      // 1. Start slow request carrying token_user_a and wait until dispatched.
+      final slowFuture = client
+          .get<Object?>('requests/slow/')
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await slowDispatched.future;
+      expect(
+        adapter.recordedRequests[0].headers['Authorization'],
+        'Token token_user_a',
+      );
+
+      // 2. Clear session (normal logout) and start an unauthenticated probe.
+      await storage.clear();
+      final unauthFuture = client
+          .get<Object?>('requests/unauth-probe/')
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await unauthDispatched.future;
+      expect(
+        adapter.recordedRequests[1].headers.containsKey('Authorization'),
+        isFalse,
+      );
+
+      // 3. User B signs in and stores token_user_b before either old call completes.
+      await storage.write(
+        token: 'token_user_b',
+        expiresAt: '2099-01-01T00:00:00Z',
+      );
+
+      // 4. Both older requests now resolve with HTTP 401.
+      ResponseBody unauthorizedBody() => jsonResponse(<String, Object>{
+        'error': <String, Object>{
+          'code': 'token_expired',
+          'message': 'Token has expired.',
+          'details': const <String, Object>{},
+        },
+      }, statusCode: 401);
+
+      slowRequestGate.complete(unauthorizedBody());
+      unauthRequestGate.complete(unauthorizedBody());
+
+      final slowResult = await slowFuture;
+      final unauthResult = await unauthFuture;
+
+      expect(slowResult, isA<ApiException>());
+      expect(unauthResult, isA<ApiException>());
+
+      // User B's token must remain intact and zero expiration callbacks may fire!
+      expect(await storage.readToken(), 'token_user_b');
+      expect(notices, isEmpty);
+    });
   });
 
   group('PagedResponse and pagination security', () {

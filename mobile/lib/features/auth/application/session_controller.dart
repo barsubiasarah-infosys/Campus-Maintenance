@@ -13,11 +13,12 @@ import 'session_state.dart';
 /// Coordinates startup session validation, login credential persistence,
 /// M2 [SessionExpirationDispatcher] notifications, and logout cleanup.
 class SessionController extends Notifier<SessionState> {
-  bool _initialValidationStarted = false;
   bool _validationInFlight = false;
+  bool _loginInFlight = false;
   bool _logoutInFlight = false;
   bool _disposed = false;
   int _sessionEpoch = 0;
+  String? _activeSessionToken;
 
   SessionStore get _sessionStore => ref.read(sessionStorageProvider);
   AuthRepository get _authRepository => ref.read(authRepositoryProvider);
@@ -25,17 +26,29 @@ class SessionController extends Notifier<SessionState> {
   @override
   SessionState build() {
     _disposed = false;
+    _validationInFlight = false;
+    _loginInFlight = false;
+    _logoutInFlight = false;
+    _activeSessionToken = null;
+    final buildEpoch = ++_sessionEpoch;
+
     final dispatcher = ref.watch(sessionExpirationDispatcherProvider);
     dispatcher.setListener(_handleSessionExpired);
     ref.onDispose(() {
       _disposed = true;
+      _validationInFlight = false;
+      _loginInFlight = false;
+      _logoutInFlight = false;
+      _activeSessionToken = null;
+      _sessionEpoch += 1;
       dispatcher.setListener(null);
     });
 
-    if (!_initialValidationStarted) {
-      _initialValidationStarted = true;
-      unawaited(Future<void>.microtask(_validateStoredSession));
-    }
+    unawaited(
+      Future<void>.microtask(
+        () => _validateStoredSession(expectedEpoch: buildEpoch),
+      ),
+    );
 
     return const SessionChecking();
   }
@@ -44,34 +57,57 @@ class SessionController extends Notifier<SessionState> {
   /// and `expires_at` via M2 [SessionStorage] **before** publishing an
   /// authenticated state, and throws an [ApiException] on failure.
   Future<void> login({required String email, required String password}) async {
-    final normalizedEmail = email.trim().toLowerCase();
-    final result = await _authRepository.login(
-      email: normalizedEmail,
-      password: password,
-    );
-
-    try {
-      await _sessionStore.write(
-        token: result.token,
-        expiresAt: result.expiresAt,
-      );
-    } on Object {
-      await _sessionStore.clear();
+    if (_logoutInFlight) {
       throw ApiException(
         statusCode: null,
         code: ApiException.unknownErrorCode,
-        message: 'Unable to save your session securely. Please try again.',
+        message: 'Sign-out is still in progress. Please try again.',
       );
     }
 
-    if (_disposed) return;
-    _sessionEpoch += 1;
-    state = _stateForUser(result.user);
+    _loginInFlight = true;
+    final loginEpoch = ++_sessionEpoch;
+
+    try {
+      final normalizedEmail = email.trim().toLowerCase();
+      final result = await _authRepository.login(
+        email: normalizedEmail,
+        password: password,
+      );
+
+      if (_disposed || _logoutInFlight || loginEpoch != _sessionEpoch) {
+        return;
+      }
+
+      try {
+        await _sessionStore.write(
+          token: result.token,
+          expiresAt: result.expiresAt,
+        );
+      } on Object {
+        await _sessionStore.clear();
+        throw ApiException(
+          statusCode: null,
+          code: ApiException.unknownErrorCode,
+          message: 'Unable to save your session securely. Please try again.',
+        );
+      }
+
+      if (_disposed || _logoutInFlight || loginEpoch != _sessionEpoch) {
+        await _sessionStore.clear();
+        return;
+      }
+
+      _activeSessionToken = result.token;
+      state = _stateForUser(result.user);
+    } finally {
+      _loginInFlight = false;
+    }
   }
 
   /// Re-runs `/api/v1/auth/me/` validation after a recoverable startup failure.
   Future<void> retrySessionCheck() async {
-    if (_validationInFlight || _logoutInFlight) {
+    if (_validationInFlight || _loginInFlight || _logoutInFlight) {
       return;
     }
     final current = state;
@@ -80,7 +116,7 @@ class SessionController extends Notifier<SessionState> {
     } else {
       state = const SessionChecking();
     }
-    await _validateStoredSession();
+    await _validateStoredSession(expectedEpoch: _sessionEpoch);
   }
 
   /// Attempts `POST /api/v1/auth/logout/`, always clears local credentials,
@@ -90,6 +126,7 @@ class SessionController extends Notifier<SessionState> {
       return;
     }
     _logoutInFlight = true;
+    _activeSessionToken = null;
     _sessionEpoch += 1;
 
     final current = state;
@@ -114,6 +151,7 @@ class SessionController extends Notifier<SessionState> {
       // Local logout must still complete when the server is unreachable or errors.
     } finally {
       await _sessionStore.clear();
+      _activeSessionToken = null;
       _logoutInFlight = false;
       if (!_disposed) {
         state = const SessionUnauthenticated();
@@ -129,12 +167,17 @@ class SessionController extends Notifier<SessionState> {
     }
   }
 
-  Future<void> _validateStoredSession() async {
-    if (_validationInFlight || _logoutInFlight || _disposed) {
+  Future<void> _validateStoredSession({required int expectedEpoch}) async {
+    if (_validationInFlight ||
+        _loginInFlight ||
+        _logoutInFlight ||
+        _disposed ||
+        expectedEpoch != _sessionEpoch) {
       return;
     }
     _validationInFlight = true;
-    final observedEpoch = _sessionEpoch;
+    final observedEpoch = expectedEpoch;
+    String? candidateToken;
 
     try {
       final stored = await _sessionStore.read();
@@ -143,9 +186,11 @@ class SessionController extends Notifier<SessionState> {
       }
 
       if (stored == null) {
+        _activeSessionToken = null;
         state = const SessionUnauthenticated();
         return;
       }
+      candidateToken = stored.token;
 
       final expired = await _sessionStore.isExpired();
       if (_disposed || observedEpoch != _sessionEpoch) {
@@ -153,10 +198,16 @@ class SessionController extends Notifier<SessionState> {
       }
 
       if (expired) {
-        await _sessionStore.clear();
+        if ((await _sessionStore.readToken()) == candidateToken) {
+          if (_disposed || observedEpoch != _sessionEpoch) {
+            return;
+          }
+          await _sessionStore.clear();
+        }
         if (_disposed || observedEpoch != _sessionEpoch) {
           return;
         }
+        _activeSessionToken = null;
         state = const SessionUnauthenticated(
           infoMessage: ApiException.sessionExpiredMessage,
         );
@@ -167,18 +218,25 @@ class SessionController extends Notifier<SessionState> {
       if (_disposed || observedEpoch != _sessionEpoch) {
         return;
       }
+      _activeSessionToken = candidateToken;
       state = _stateForUser(user);
     } on ApiException catch (error) {
       if (_disposed || observedEpoch != _sessionEpoch) {
         return;
       }
       if (error.statusCode == 401) {
-        // Ensure credentials are cleared even when using a test fake repository
-        // without Dio's AuthInterceptor, while avoiding duplicate transitions.
-        if ((await _sessionStore.readToken()) != null) {
+        final currentToken = await _sessionStore.readToken();
+        if (_disposed || observedEpoch != _sessionEpoch) {
+          return;
+        }
+        if (currentToken != null &&
+            (candidateToken == null || currentToken == candidateToken)) {
           await _sessionStore.clear();
         }
-        if (_disposed) return;
+        if (_disposed || observedEpoch != _sessionEpoch) {
+          return;
+        }
+        _activeSessionToken = null;
         const target = SessionUnauthenticated(
           infoMessage: ApiException.sessionExpiredMessage,
         );
@@ -207,13 +265,44 @@ class SessionController extends Notifier<SessionState> {
       return;
     }
 
-    _sessionEpoch += 1;
-
-    if ((await _sessionStore.readToken()) != null) {
-      await _sessionStore.clear();
+    final expiredToken = notice.expiredToken;
+    if (expiredToken != null &&
+        _activeSessionToken != null &&
+        _activeSessionToken != expiredToken) {
+      // Stale expiration callback for a superseded session; ignore.
+      return;
     }
-    if (_disposed) return;
 
+    final observedEpochBeforeRead = _sessionEpoch;
+    final currentStoredToken = await _sessionStore.readToken();
+    if (_disposed ||
+        _logoutInFlight ||
+        observedEpochBeforeRead != _sessionEpoch) {
+      return;
+    }
+
+    if (expiredToken != null &&
+        currentStoredToken != null &&
+        currentStoredToken != expiredToken) {
+      // A newer session token is already stored; never clobber it.
+      return;
+    }
+
+    if (_loginInFlight) {
+      // Do not cancel an in-flight login request due to an earlier request's 401.
+      return;
+    }
+
+    final clearEpoch = ++_sessionEpoch;
+    if (currentStoredToken != null &&
+        (expiredToken == null || currentStoredToken == expiredToken)) {
+      await _sessionStore.clear();
+      if (_disposed || _logoutInFlight || clearEpoch != _sessionEpoch) {
+        return;
+      }
+    }
+
+    _activeSessionToken = null;
     final nextState = SessionUnauthenticated(infoMessage: notice.message);
     if (state != nextState) {
       state = nextState;

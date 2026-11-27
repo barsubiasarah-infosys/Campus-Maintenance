@@ -18,6 +18,7 @@ class ProfileScreen extends ConsumerWidget {
 
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: false,
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Sign out'),
@@ -39,9 +40,10 @@ class ProfileScreen extends ConsumerWidget {
       },
     );
 
-    if (confirmed == true) {
-      await ref.read(sessionControllerProvider.notifier).logout();
+    if (confirmed != true || !context.mounted) {
+      return;
     }
+    await ref.read(sessionControllerProvider.notifier).logout();
   }
 
   @override

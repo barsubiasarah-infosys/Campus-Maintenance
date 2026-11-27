@@ -9,6 +9,7 @@ import 'package:campusfix/features/auth/application/session_controller.dart';
 import 'package:campusfix/features/auth/application/session_state.dart';
 import 'package:campusfix/features/auth/data/auth_repository.dart';
 import 'package:campusfix/features/auth/data/session_storage.dart';
+import 'package:campusfix/features/auth/domain/auth_user.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -462,6 +463,304 @@ void main() {
       expect(
         container.read(sessionControllerProvider),
         const SessionUnauthenticated(),
+      );
+    });
+  });
+
+  group('Post-M3 audit race and lifecycle regressions', () {
+    test('full-stack stale 401 from User A after logout and User B login never invalidates User B', () async {
+      final storage = SessionStorage.inMemory(
+        initialValues: const <String, String>{
+          SessionStorage.tokenKey: 'token_user_a',
+          SessionStorage.expiresAtKey: kValidFutureExpiry,
+        },
+      );
+      final dispatcher = SessionExpirationDispatcher();
+      final slowDispatched = Completer<void>();
+      final slowRequestCompleter = Completer<ResponseBody>();
+
+      final adapter = _StubAdapter((options) async {
+        final path = options.uri.path;
+        if (options.method == 'GET' && path == '/api/v1/auth/me/') {
+          return ResponseBody.fromString(
+            jsonEncode(<String, Object?>{
+              'id': 4,
+              'email': 'requester1@campusfix.test',
+              'first_name': 'Andrea',
+              'last_name': 'Cruz',
+              'role': 'requester',
+              'phone': '09171000004',
+              'department': 'College of Science',
+            }),
+            200,
+            headers: <String, List<String>>{
+              Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.method == 'GET' && path == '/api/v1/requests/slow/') {
+          if (!slowDispatched.isCompleted) {
+            slowDispatched.complete();
+          }
+          return slowRequestCompleter.future;
+        }
+        if (options.method == 'POST' && path == '/api/v1/auth/logout/') {
+          return ResponseBody.fromString('', 204);
+        }
+        if (options.method == 'POST' && path == '/api/v1/auth/login/') {
+          return ResponseBody.fromString(
+            jsonEncode(<String, Object?>{
+              'token': 'token_user_b',
+              'expires_at': kValidFutureExpiry,
+              'user': <String, Object?>{
+                'id': 2,
+                'email': 'tech1@campusfix.test',
+                'first_name': 'Marco',
+                'last_name': 'Santos',
+                'role': 'technician',
+                'phone': '09171000002',
+                'department': 'Maintenance',
+              },
+            }),
+            200,
+            headers: <String, List<String>>{
+              Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+            },
+          );
+        }
+        throw StateError('Unexpected ${options.method} $path');
+      });
+
+      final apiClient = ApiClient(
+        sessionStore: storage,
+        baseUrl: 'http://localhost:8000/api/v1',
+        isRelease: false,
+        httpClientAdapter: adapter,
+        expirationDispatcher: dispatcher,
+      );
+      addTearDown(apiClient.close);
+
+      final container = ProviderContainer(
+        overrides: [
+          sessionStorageProvider.overrideWithValue(storage),
+          sessionExpirationDispatcherProvider.overrideWithValue(dispatcher),
+          apiClientProvider.overrideWithValue(apiClient),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final initialAuthReady = Completer<void>();
+      final sub = container.listen<SessionState>(sessionControllerProvider, (
+        _,
+        next,
+      ) {
+        if (next is SessionAuthenticated && !initialAuthReady.isCompleted) {
+          initialAuthReady.complete();
+        }
+      }, fireImmediately: true);
+      addTearDown(sub.close);
+
+      await initialAuthReady.future;
+      expect(
+        container.read(sessionControllerProvider),
+        isA<SessionAuthenticated>(),
+      );
+
+      // 1. User A fires a slow authenticated request with token_user_a.
+      final slowCall = apiClient
+          .get<Object?>('requests/slow/')
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await slowDispatched.future;
+      expect(
+        adapter.requests.last.headers['Authorization'],
+        'Token token_user_a',
+      );
+
+      // 2. User A signs out cleanly, then User B signs in.
+      final notifier = container.read(sessionControllerProvider.notifier);
+      await notifier.logout();
+      await notifier.login(
+        email: 'tech1@campusfix.test',
+        password: 'demo-password',
+      );
+
+      final stateAfterUserBLogin = container.read(sessionControllerProvider);
+      expect(stateAfterUserBLogin, isA<SessionAuthenticated>());
+      expect(
+        (stateAfterUserBLogin as SessionAuthenticated).user.email,
+        'tech1@campusfix.test',
+      );
+      expect(await storage.readToken(), 'token_user_b');
+
+      // 3. User A's pre-logout slow request now returns 401 token_expired.
+      slowRequestCompleter.complete(
+        ResponseBody.fromString(
+          jsonEncode(<String, Object?>{
+            'error': <String, Object?>{
+              'code': 'token_expired',
+              'message': 'Token has expired.',
+              'details': const <String, Object?>{},
+            },
+          }),
+          401,
+          headers: <String, List<String>>{
+            Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+          },
+        ),
+      );
+      final slowError = await slowCall;
+      await _pumpMicrotasks();
+
+      expect(slowError, isA<ApiException>());
+      // User B MUST remain authenticated with token_user_b intact!
+      expect(await storage.readToken(), 'token_user_b');
+      final survivingState = container.read(sessionControllerProvider);
+      expect(survivingState, isA<SessionAuthenticated>());
+      expect(
+        (survivingState as SessionAuthenticated).user.email,
+        'tech1@campusfix.test',
+      );
+    });
+
+    test('concurrent logout cancels an in-flight login without persisting credentials or authenticating', () async {
+      final storage = SessionStorage.inMemory();
+      final loginCompleter = Completer<void>();
+      final repo = FakeAuthRepository(
+        onLogin: (email, password) async {
+          await loginCompleter.future;
+          return LoginResult(
+            token: 'tok_should_not_persist',
+            expiresAt: kValidFutureExpiry,
+            user: buildTestUser(),
+          );
+        },
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          sessionStorageProvider.overrideWithValue(storage),
+          authRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(sessionControllerProvider);
+      await _pumpMicrotasks();
+
+      final notifier = container.read(sessionControllerProvider.notifier);
+      final inFlightLogin = notifier.login(
+        email: 'requester1@campusfix.test',
+        password: 'password123',
+      );
+      await _pumpMicrotasks();
+
+      // Logout executes before the in-flight login resolves.
+      await notifier.logout();
+
+      loginCompleter.complete();
+      await inFlightLogin;
+
+      expect(await storage.readToken(), isNull);
+      expect(
+        container.read(sessionControllerProvider),
+        const SessionUnauthenticated(),
+      );
+    });
+
+    test('stale startup 401 resolving after a fresh login does not overwrite the new session', () async {
+      final storage = SessionStorage.inMemory(
+        initialValues: const <String, String>{
+          SessionStorage.tokenKey: 'stale_startup_tok',
+          SessionStorage.expiresAtKey: kValidFutureExpiry,
+        },
+      );
+      final startupMeCompleter = Completer<void>();
+      final freshUser = buildTestUser(
+        id: 2,
+        email: 'tech1@campusfix.test',
+        role: 'technician',
+      );
+
+      final repo = FakeAuthRepository(
+        onFetchCurrentUser: () async {
+          await startupMeCompleter.future;
+          throw ApiException(
+            statusCode: 401,
+            code: ApiException.tokenExpiredCode,
+            message: ApiException.sessionExpiredMessage,
+          );
+        },
+        onLogin: (email, password) async => LoginResult(
+          token: 'fresh_login_tok',
+          expiresAt: kValidFutureExpiry,
+          user: freshUser,
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          sessionStorageProvider.overrideWithValue(storage),
+          authRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(sessionControllerProvider);
+      await _pumpMicrotasks();
+
+      // New login completes before the stale startup /auth/me/ rejects with 401.
+      await container
+          .read(sessionControllerProvider.notifier)
+          .login(email: 'tech1@campusfix.test', password: 'secret');
+      expect(await storage.readToken(), 'fresh_login_tok');
+
+      startupMeCompleter.complete();
+      await _pumpMicrotasks();
+
+      expect(await storage.readToken(), 'fresh_login_tok');
+      expect(
+        container.read(sessionControllerProvider),
+        SessionAuthenticated(user: freshUser),
+      );
+    });
+
+    test('invalidating sessionControllerProvider re-validates session instead of hanging in SessionChecking', () async {
+      final storage = SessionStorage.inMemory(
+        initialValues: const <String, String>{
+          SessionStorage.tokenKey: 'tok_rebuild',
+          SessionStorage.expiresAtKey: kValidFutureExpiry,
+        },
+      );
+      final expectedUser = buildTestUser();
+      final repo = FakeAuthRepository(
+        onFetchCurrentUser: () async => expectedUser,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          sessionStorageProvider.overrideWithValue(storage),
+          authRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(sessionControllerProvider);
+      await _pumpMicrotasks();
+      expect(repo.fetchCurrentUserCalls, 1);
+      expect(
+        container.read(sessionControllerProvider),
+        SessionAuthenticated(user: expectedUser),
+      );
+
+      // Invalidate provider; preserved Notifier must re-run validation cleanly.
+      container.invalidate(sessionControllerProvider);
+      expect(container.read(sessionControllerProvider), isA<SessionChecking>());
+      await _pumpMicrotasks();
+
+      expect(repo.fetchCurrentUserCalls, 2);
+      expect(
+        container.read(sessionControllerProvider),
+        SessionAuthenticated(user: expectedUser),
       );
     });
   });
