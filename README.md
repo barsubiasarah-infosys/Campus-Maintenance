@@ -65,7 +65,7 @@ Our system provides a web dashboard for maintenance administrators and an Androi
 
 ### REST API Notes
 
-- **Exported Schema & Postman Files:** See [docs/api/README.md](file:///d:/capstone-workspace/campus-maintenance/docs/api/README.md) for [openapi.yaml](file:///d:/capstone-workspace/campus-maintenance/docs/api/openapi.yaml), [campusfix.postman_collection.json](file:///d:/capstone-workspace/campus-maintenance/docs/api/campusfix.postman_collection.json), and [campusfix.postman_environment.json](file:///d:/capstone-workspace/campus-maintenance/docs/api/campusfix.postman_environment.json).
+- **Exported Schema & Postman Files:** See [docs/api/README.md](docs/api/README.md) for [openapi.yaml](docs/api/openapi.yaml), [campusfix.postman_collection.json](docs/api/campusfix.postman_collection.json), and [campusfix.postman_environment.json](docs/api/campusfix.postman_environment.json).
 - **Authentication Header:**
   ```http
   Authorization: Token <key>

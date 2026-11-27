@@ -2,9 +2,9 @@
 
 This directory contains the exported OpenAPI 3.0 specification and Postman files for the Campus Facility Maintenance and Service Request Management System API:
 
-- [openapi.yaml](file:///d:/capstone-workspace/campus-maintenance/docs/api/openapi.yaml) — OpenAPI 3.0 schema for `/api/v1/` and `/health/`.
-- [campusfix.postman_collection.json](file:///d:/capstone-workspace/campus-maintenance/docs/api/campusfix.postman_collection.json) — Postman v2.1 collection organized by role (`Requester`, `Admin`, `Technician`).
-- [campusfix.postman_environment.json](file:///d:/capstone-workspace/campus-maintenance/docs/api/campusfix.postman_environment.json) — Postman environment defining `base_url`, `requester_token`, `admin_token`, `technician_token`, and `request_id`.
+- [openapi.yaml](openapi.yaml) — OpenAPI 3.0 schema for `/api/v1/` and `/health/`.
+- [campusfix.postman_collection.json](campusfix.postman_collection.json) — Postman v2.1 collection organized by role (`Requester`, `Admin`, `Technician`).
+- [campusfix.postman_environment.json](campusfix.postman_environment.json) — Postman environment defining `base_url`, `requester_token`, `admin_token`, `technician_token`, and `request_id`.
 
 ---
 
