@@ -1,19 +1,194 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../presentation/foundation_placeholder_screen.dart';
+import '../../features/auth/application/session_controller.dart';
+import '../../features/auth/application/session_state.dart';
+import '../../features/auth/domain/auth_user.dart';
+import '../../features/auth/presentation/admin_notice_screen.dart';
+import '../../features/auth/presentation/login_screen.dart';
+import '../../features/auth/presentation/role_shells.dart';
+import '../../features/auth/presentation/session_bootstrap_screen.dart';
+import '../../features/auth/presentation/unknown_role_screen.dart';
+import '../../features/profile/presentation/profile_screen.dart';
+
+abstract final class AppRoutes {
+  static const String startup = '/startup';
+  static const String login = '/login';
+  static const String adminNotice = '/admin-notice';
+  static const String accessDenied = '/access-denied';
+
+  static const String requesterRequests = '/requester/requests';
+  static const String requesterAlerts = '/requester/alerts';
+  static const String requesterProfile = '/requester/profile';
+
+  static const String technicianJobs = '/technician/jobs';
+  static const String technicianAlerts = '/technician/alerts';
+  static const String technicianProfile = '/technician/profile';
+}
+
+/// Pure session- and role-based route guard.
+///
+/// Every [SessionState] maps to a disjoint set of allowed locations whose
+/// redirect target is itself allowed in 1 hop, preventing redirect loops.
+String? resolveSessionRedirect(SessionState sessionState, String location) {
+  switch (sessionState) {
+    case SessionChecking():
+    case SessionCheckFailed():
+      return location == AppRoutes.startup ? null : AppRoutes.startup;
+
+    case SessionUnauthenticated():
+      return location == AppRoutes.login ? null : AppRoutes.login;
+
+    case SessionUnknownRole():
+      return location == AppRoutes.accessDenied ? null : AppRoutes.accessDenied;
+
+    case SessionAuthenticated(:final user):
+      switch (user.role) {
+        case UserRole.requester:
+          return location.startsWith('/requester/')
+              ? null
+              : AppRoutes.requesterRequests;
+        case UserRole.technician:
+          return location.startsWith('/technician/')
+              ? null
+              : AppRoutes.technicianJobs;
+        case UserRole.admin:
+          return location == AppRoutes.adminNotice
+              ? null
+              : AppRoutes.adminNotice;
+        case UserRole.unknown:
+          return location == AppRoutes.accessDenied
+              ? null
+              : AppRoutes.accessDenied;
+      }
+  }
+}
+
+class _RouterRefreshNotifier extends ChangeNotifier {
+  void trigger() => notifyListeners();
+}
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = _RouterRefreshNotifier();
+  ref.listen<SessionState>(
+    sessionControllerProvider,
+    (_, _) => refreshNotifier.trigger(),
+  );
+
   final router = GoRouter(
-    initialLocation: FoundationPlaceholderScreen.routePath,
+    initialLocation: AppRoutes.startup,
+    refreshListenable: refreshNotifier,
+    redirect: (context, state) {
+      final sessionState = ref.read(sessionControllerProvider);
+      return resolveSessionRedirect(sessionState, state.matchedLocation);
+    },
     routes: <RouteBase>[
+      GoRoute(path: '/', redirect: (context, state) => AppRoutes.startup),
       GoRoute(
-        path: FoundationPlaceholderScreen.routePath,
-        name: FoundationPlaceholderScreen.routeName,
-        builder: (context, state) => const FoundationPlaceholderScreen(),
+        path: AppRoutes.startup,
+        builder: (context, state) => const SessionBootstrapScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.login,
+        builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.adminNotice,
+        builder: (context, state) => const AdminNoticeScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.accessDenied,
+        builder: (context, state) => const UnknownRoleScreen(),
+      ),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return RequesterShell(navigationShell: navigationShell);
+        },
+        branches: <StatefulShellBranch>[
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.requesterRequests,
+                builder: (context, state) => const RoleTabPlaceholderScreen(
+                  title: 'My Requests',
+                  description:
+                      'Submit and track your campus maintenance requests.',
+                  icon: Icons.assignment_rounded,
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.requesterAlerts,
+                builder: (context, state) => const RoleTabPlaceholderScreen(
+                  title: 'Alerts',
+                  description:
+                      'Updates on your maintenance requests appear here.',
+                  icon: Icons.notifications_rounded,
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.requesterProfile,
+                builder: (context, state) => const ProfileScreen(),
+              ),
+            ],
+          ),
+        ],
+      ),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return TechnicianShell(navigationShell: navigationShell);
+        },
+        branches: <StatefulShellBranch>[
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.technicianJobs,
+                builder: (context, state) => const RoleTabPlaceholderScreen(
+                  title: 'Assigned Jobs',
+                  description:
+                      'View and update maintenance jobs assigned to you.',
+                  icon: Icons.handyman_rounded,
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.technicianAlerts,
+                builder: (context, state) => const RoleTabPlaceholderScreen(
+                  title: 'Alerts',
+                  description:
+                      'Assignment and priority notifications appear here.',
+                  icon: Icons.notifications_rounded,
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.technicianProfile,
+                builder: (context, state) => const ProfileScreen(),
+              ),
+            ],
+          ),
+        ],
       ),
     ],
   );
-  ref.onDispose(router.dispose);
+
+  ref.onDispose(() {
+    router.dispose();
+    refreshNotifier.dispose();
+  });
   return router;
 });
