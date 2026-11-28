@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/widgets/app_text_field.dart';
+import '../../../../core/widgets/primary_button.dart';
 import '../application/session_controller.dart';
 import '../application/session_state.dart';
 
@@ -19,7 +21,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
 
-  bool _obscurePassword = true;
   bool _isSubmitting = false;
   String? _emailError;
   String? _passwordError;
@@ -181,10 +182,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ],
                     const SizedBox(height: AppSpacing.s20),
-                    TextField(
-                      key: const Key('login_email_field'),
+                    AppTextField(
+                      textFieldKey: const Key('login_email_field'),
                       controller: _emailController,
                       enabled: !_isSubmitting,
+                      label: 'Email',
+                      hint: 'name@campusfix.test',
+                      errorText: _emailError,
                       keyboardType: TextInputType.emailAddress,
                       textInputAction: TextInputAction.next,
                       autocorrect: false,
@@ -194,19 +198,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           setState(() => _emailError = null);
                         }
                       },
-                      decoration: InputDecoration(
-                        labelText: 'Email',
-                        hintText: 'name@campusfix.test',
-                        errorText: _emailError,
-                        errorMaxLines: 2,
-                      ),
                     ),
                     const SizedBox(height: AppSpacing.s16),
-                    TextField(
-                      key: const Key('login_password_field'),
+                    AppTextField(
+                      textFieldKey: const Key('login_password_field'),
+                      obscureToggleKey: const Key(
+                        'login_toggle_password_visibility',
+                      ),
                       controller: _passwordController,
                       enabled: !_isSubmitting,
-                      obscureText: _obscurePassword,
+                      label: 'Password',
+                      errorText: _passwordError,
+                      obscureText: true,
                       textInputAction: TextInputAction.done,
                       autocorrect: false,
                       enableSuggestions: false,
@@ -216,54 +219,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         }
                       },
                       onSubmitted: (_) => _submit(),
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        errorText: _passwordError,
-                        errorMaxLines: 2,
-                        suffixIcon: IconButton(
-                          key: const Key('login_toggle_password_visibility'),
-                          tooltip: _obscurePassword
-                              ? 'Show password'
-                              : 'Hide password',
-                          onPressed: _isSubmitting
-                              ? null
-                              : () {
-                                  setState(() {
-                                    _obscurePassword = !_obscurePassword;
-                                  });
-                                },
-                          icon: Icon(
-                            _obscurePassword
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                          ),
-                        ),
-                      ),
                     ),
                     const SizedBox(height: AppSpacing.s24),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        key: const Key('login_submit_button'),
-                        onPressed: _isSubmitting ? null : _submit,
-                        child: _isSubmitting
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  SizedBox(
-                                    width: AppSpacing.s16,
-                                    height: AppSpacing.s16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: tokens.surface,
-                                    ),
-                                  ),
-                                  const SizedBox(width: AppSpacing.s8),
-                                  const Flexible(child: Text('Signing in...')),
-                                ],
-                              )
-                            : const Text('Sign in'),
-                      ),
+                    PrimaryButton(
+                      key: const Key('login_submit_button'),
+                      label: _isSubmitting ? 'Signing in...' : 'Sign in',
+                      isLoading: _isSubmitting,
+                      onPressed: _submit,
                     ),
                   ],
                 ),
