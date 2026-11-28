@@ -11,6 +11,7 @@ import '../../features/auth/presentation/role_shells.dart';
 import '../../features/auth/presentation/session_bootstrap_screen.dart';
 import '../../features/auth/presentation/unknown_role_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
+import '../../features/requests/presentation/home_screen.dart';
 
 abstract final class AppRoutes {
   static const String startup = '/startup';
@@ -21,6 +22,10 @@ abstract final class AppRoutes {
   static const String requesterRequests = '/requester/requests';
   static const String requesterAlerts = '/requester/alerts';
   static const String requesterProfile = '/requester/profile';
+
+  static const String newRequest = '/requests/new';
+  static const String requestDetail = '/requests/:id';
+  static String requestDetailPath(int id) => '/requests/$id';
 
   static const String technicianJobs = '/technician/jobs';
   static const String technicianAlerts = '/technician/alerts';
@@ -46,9 +51,10 @@ String? resolveSessionRedirect(SessionState sessionState, String location) {
     case SessionAuthenticated(:final user):
       switch (user.role) {
         case UserRole.requester:
-          return location.startsWith('/requester/')
-              ? null
-              : AppRoutes.requesterRequests;
+          final isRequesterAllowed =
+              location.startsWith('/requester/') ||
+              location.startsWith('/requests/');
+          return isRequesterAllowed ? null : AppRoutes.requesterRequests;
         case UserRole.technician:
           return location.startsWith('/technician/')
               ? null
@@ -101,6 +107,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.accessDenied,
         builder: (context, state) => const UnknownRoleScreen(),
       ),
+      GoRoute(
+        path: AppRoutes.newRequest,
+        builder: (context, state) =>
+            const RequestStepPlaceholderScreen(title: 'New request'),
+      ),
+      GoRoute(
+        path: AppRoutes.requestDetail,
+        builder: (context, state) {
+          final idParam = state.pathParameters['id'] ?? '';
+          return RequestStepPlaceholderScreen(title: 'Request #$idParam');
+        },
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return RequesterShell(navigationShell: navigationShell);
@@ -110,12 +128,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.requesterRequests,
-                builder: (context, state) => const RoleTabPlaceholderScreen(
-                  title: 'My Requests',
-                  description:
-                      'Submit and track your campus maintenance requests.',
-                  icon: Icons.assignment_rounded,
-                ),
+                builder: (context, state) => const RequesterHomeScreen(),
               ),
             ],
           ),

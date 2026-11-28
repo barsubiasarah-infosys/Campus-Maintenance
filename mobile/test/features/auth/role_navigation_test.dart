@@ -43,6 +43,8 @@ void main() {
         AppRoutes.requesterRequests,
         AppRoutes.requesterAlerts,
         AppRoutes.requesterProfile,
+        AppRoutes.newRequest,
+        '/requests/42',
         AppRoutes.technicianJobs,
         AppRoutes.technicianAlerts,
         AppRoutes.technicianProfile,

@@ -239,8 +239,8 @@ void main() {
           expect(await storage.readExpiresAt(), kValidFutureExpiry);
           expect(storage.writtenValues, isNot(contains(secretPassword)));
 
-          // Navigated to RequesterShell after persistence succeeded!
-          expect(find.text('My Requests'), findsNWidgets(2));
+          // Navigated to RequesterShell (RequesterHomeScreen) after persistence succeeded!
+          expect(find.text('My Requests'), findsOneWidget);
         },
       );
 
