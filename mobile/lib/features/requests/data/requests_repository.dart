@@ -11,6 +11,9 @@ abstract interface class RequestsRepository {
 
   /// Fetches the next page from a server-provided pagination `next` URL.
   Future<PagedResponse<RequestSummary>> listFromUrl(String nextUrl);
+
+  /// Fetches full service request detail (`GET /api/v1/requests/{id}/`).
+  Future<RequestDetail> get(int id);
 }
 
 /// Production [RequestsRepository] backed by M2's [ApiClient].
@@ -41,6 +44,12 @@ class ApiRequestsRepository implements RequestsRepository {
       nextUrl,
       itemFromJson: RequestSummary.fromJson,
     );
+  }
+
+  @override
+  Future<RequestDetail> get(int id) async {
+    final response = await apiClient.get<Object?>('requests/$id/');
+    return RequestDetail.fromJson(response.data);
   }
 }
 

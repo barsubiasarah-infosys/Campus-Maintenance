@@ -12,6 +12,7 @@ import '../../features/auth/presentation/session_bootstrap_screen.dart';
 import '../../features/auth/presentation/unknown_role_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/requests/presentation/home_screen.dart';
+import '../../features/requests/presentation/request_detail_screen.dart';
 
 abstract final class AppRoutes {
   static const String startup = '/startup';
@@ -116,7 +117,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.requestDetail,
         builder: (context, state) {
           final idParam = state.pathParameters['id'] ?? '';
-          return RequestStepPlaceholderScreen(title: 'Request #$idParam');
+          final parsedId = int.tryParse(idParam) ?? -1;
+          return RequestDetailScreen(requestId: parsedId);
         },
       ),
       StatefulShellRoute.indexedStack(

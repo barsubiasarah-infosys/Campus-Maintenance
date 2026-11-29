@@ -10,6 +10,7 @@ import 'package:campusfix/features/auth/data/session_storage.dart';
 import 'package:campusfix/features/requests/application/requests_list_controller.dart';
 import 'package:campusfix/features/requests/data/requests_repository.dart';
 import 'package:campusfix/features/requests/domain/request_models.dart';
+import 'package:campusfix/features/requests/presentation/request_detail_screen.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +20,7 @@ import '../../helpers/pump_app.dart';
 import '../auth/auth_fakes.dart';
 
 class FakeRequestsRepository implements RequestsRepository {
-  FakeRequestsRepository({this.onList, this.onListFromUrl});
+  FakeRequestsRepository({this.onList, this.onListFromUrl, this.onGet});
 
   final Future<PagedResponse<RequestSummary>> Function({
     String? status,
@@ -28,10 +29,12 @@ class FakeRequestsRepository implements RequestsRepository {
   onList;
   final Future<PagedResponse<RequestSummary>> Function(String nextUrl)?
   onListFromUrl;
+  final Future<RequestDetail> Function(int id)? onGet;
 
   final List<({String? status, int? page})> listCalls =
       <({String? status, int? page})>[];
   final List<String> urlCalls = <String>[];
+  final List<int> getCalls = <int>[];
 
   @override
   Future<PagedResponse<RequestSummary>> list({
@@ -61,6 +64,19 @@ class FakeRequestsRepository implements RequestsRepository {
       next: null,
       previous: null,
       results: const <RequestSummary>[],
+    );
+  }
+
+  @override
+  Future<RequestDetail> get(int id) async {
+    getCalls.add(id);
+    if (onGet != null) {
+      return onGet!(id);
+    }
+    throw ApiException(
+      statusCode: 404,
+      code: 'not_found',
+      message: 'Request not found.',
     );
   }
 }
@@ -421,6 +437,36 @@ void main() {
               results: const <RequestSummary>[],
             );
           },
+          onGet: (id) async {
+            final summary = buildSampleRequestSummary(
+              id: id,
+              referenceNo: 'MR-2026-0042',
+              title: 'Broken classroom ceiling fan',
+            );
+            return RequestDetail(
+              id: summary.id,
+              referenceNo: summary.referenceNo,
+              title: summary.title,
+              description: 'Fan blades wobble loudly when switched on.',
+              status: summary.status,
+              priority: summary.priority,
+              category: summary.category,
+              building: summary.building,
+              room: summary.room,
+              requester: summary.requester,
+              technician: summary.technician,
+              assignedBy: null,
+              reviewNote: '',
+              completionNotes: '',
+              assignedAt: null,
+              startedAt: null,
+              completedAt: null,
+              closedAt: null,
+              acknowledgedAt: null,
+              createdAt: summary.createdAt,
+              updatedAt: summary.updatedAt,
+            );
+          },
         );
 
         await tester.pumpWidget(_buildRequesterApp(requestsRepository: repo));
@@ -443,7 +489,7 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
 
-        // Switch back to All with 1 item and tap card -> opens /requests/42 placeholder
+        // Switch back to All with 1 item and tap card -> opens /requests/42 detail screen
         returnItemsForAll = true;
         await tester.tap(find.byKey(const Key('request_filter_chip_all')));
         await tester.pumpAndSettle();
@@ -451,8 +497,12 @@ void main() {
 
         await tester.tap(find.byKey(const Key('request_card_42')));
         await tester.pumpAndSettle();
-        expect(find.text('Request #42'), findsOneWidget);
-        expect(find.text('Coming in the next step'), findsOneWidget);
+        expect(find.byType(RequestDetailScreen), findsOneWidget);
+        expect(repo.getCalls, <int>[42]);
+        expect(
+          find.text('Fan blades wobble loudly when switched on.'),
+          findsOneWidget,
+        );
       },
     );
 
