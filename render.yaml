@@ -1,0 +1,66 @@
+databases:
+  - name: campusfix-db
+    databaseName: campusfix
+    user: campusfix
+    plan: free
+
+services:
+  - type: web
+    name: campusfix-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    startCommand: python manage.py migrate --noinput && python manage.py createcachetable && gunicorn config.wsgi:application
+    healthCheckPath: /health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_HOSTS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: DB_NAME
+        fromDatabase:
+          name: campusfix-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: campusfix-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: campusfix-db
+          property: password
+      - key: DB_HOST
+        fromDatabase:
+          name: campusfix-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: campusfix-db
+          property: port
+      - key: MEDIA_STORAGE_BACKEND
+        value: s3
+      - key: AWS_STORAGE_BUCKET_NAME
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_S3_REGION_NAME
+        sync: false
+      - key: AWS_S3_ENDPOINT_URL
+        sync: false
+      - key: AWS_S3_CUSTOM_DOMAIN
+        sync: false
+      - key: AWS_QUERYSTRING_AUTH
+        value: "False"
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: WEB_CONCURRENCY
+        value: "2"

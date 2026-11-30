@@ -106,6 +106,12 @@ In production (`config.settings.prod`), setting `MEDIA_STORAGE_BACKEND=s3` store
 - **`AWS_QUERYSTRING_AUTH=False` (default):** Generates stable, cache-friendly URLs without query-string signatures. This works well with `cached_network_image` in the Flutter app and browser caching on the web dashboard when the bucket prefix allows read access via a CDN or bucket policy.
 - **`AWS_QUERYSTRING_AUTH=True`:** Generates time-limited presigned URLs so the bucket can stay completely private. Because the signature query parameters change on each serialization, client-side image caches expire with the signature and require fresh API fetches after the presigned URL expires.
 
+## Deployment (Render + S3 Media Storage)
+
+Production deployment configuration lives in [render.yaml](render.yaml) (Render Web Service + Managed PostgreSQL) using `config.settings.prod`, Gunicorn, WhiteNoise static assets, and `django-storages` S3-compatible media storage (`MEDIA_STORAGE_BACKEND=s3`).
+
+For full step-by-step setup from a blank account, environment variable descriptions, object storage URL configuration, demo data seeding, smoke tests, and demo-day checks, see [docs/deployment-guide.md](docs/deployment-guide.md).
+
 ## Demo Accounts
 
 All seeded demo accounts use the password configured in `DEMO_PASSWORD` inside `backend/.env`:
