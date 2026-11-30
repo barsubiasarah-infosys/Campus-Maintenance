@@ -5,11 +5,14 @@ import 'package:campusfix/app.dart';
 import 'package:campusfix/core/network/api_exception.dart';
 import 'package:campusfix/core/network/paged_response.dart';
 import 'package:campusfix/core/widgets/offline_banner.dart';
+import 'package:campusfix/core/widgets/photo_picker.dart';
 import 'package:campusfix/features/auth/data/auth_repository.dart';
 import 'package:campusfix/features/auth/data/session_storage.dart';
 import 'package:campusfix/features/requests/application/requests_list_controller.dart';
+import 'package:campusfix/features/requests/data/lookups_repository.dart';
 import 'package:campusfix/features/requests/data/requests_repository.dart';
 import 'package:campusfix/features/requests/domain/request_models.dart';
+import 'package:campusfix/features/requests/presentation/new_request_screen.dart';
 import 'package:campusfix/features/requests/presentation/request_detail_screen.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -79,6 +82,70 @@ class FakeRequestsRepository implements RequestsRepository {
       message: 'Request not found.',
     );
   }
+
+  @override
+  Future<RequestDetail> create(CreateRequestInput input) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> update({
+    required int id,
+    required Map<String, Object?> fields,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> acknowledge({required int id, String? note}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> startWork({required int id, String? note}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<WorkLogItem> addWorkLog({required int id, required String notes}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> completeWork({
+    required int id,
+    required String completionNotes,
+    String? note,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestAttachment> uploadAttachment({
+    required int requestId,
+    required PickedPhoto photo,
+    required String kind,
+  }) {
+    throw UnimplementedError();
+  }
+}
+
+class _StubLookupsRepository implements LookupsRepository {
+  const _StubLookupsRepository();
+
+  @override
+  Future<List<Category>> listCategories() async => const <Category>[
+    Category(id: 1, name: 'Electrical'),
+  ];
+
+  @override
+  Future<List<Building>> listBuildings() async => const <Building>[
+    Building(id: 2, name: 'Science', code: 'SCI'),
+  ];
+
+  @override
+  Future<List<Room>> listRooms({required int buildingId}) async =>
+      const <Room>[];
 }
 
 class _AlwaysOnlineConnectivitySource implements ConnectivitySource {
@@ -162,6 +229,9 @@ Widget _buildRequesterApp({required RequestsRepository requestsRepository}) {
       ),
       connectivitySourceProvider.overrideWithValue(
         const _AlwaysOnlineConnectivitySource(),
+      ),
+      lookupsRepositoryProvider.overrideWithValue(
+        const _StubLookupsRepository(),
       ),
       requestsRepositoryProvider.overrideWithValue(requestsRepository),
     ],
@@ -482,10 +552,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('No requests with this status'), findsOneWidget);
 
-        // FAB routes to placeholder "Coming in the next step"
+        // FAB routes to NewRequestScreen (/requests/new)
         await tester.tap(find.byKey(const Key('new_request_fab')));
         await tester.pumpAndSettle();
-        expect(find.text('Coming in the next step'), findsOneWidget);
+        expect(find.byType(NewRequestScreen), findsOneWidget);
+        expect(
+          find.byKey(const Key('new_request_submit_button')),
+          findsOneWidget,
+        );
         await tester.pageBack();
         await tester.pumpAndSettle();
 
@@ -543,19 +617,43 @@ void main() {
 
     testScreenAtRequiredViewports(
       'RequesterHomeScreen initial ErrorState renders without overflow',
-      buildApp: () => _buildRequesterApp(
-        requestsRepository: FakeRequestsRepository(
+      buildApp: () {
+        final failingRepo = FakeRequestsRepository(
           onList: ({status, page}) async => throw ApiException(
             statusCode: null,
             code: ApiException.networkErrorCode,
             message: ApiException.networkErrorMessage,
           ),
-        ),
-      ),
+        );
+        return Builder(
+          builder: (context) =>
+              _buildRequesterApp(requestsRepository: failingRepo),
+        );
+      },
       verify: (tester, viewport) async {
         expect(find.text(ApiException.networkErrorMessage), findsOneWidget);
         expect(find.text('Retry'), findsOneWidget);
       },
     );
+
+    test('RequestsListController calls repository once on failed first load (no automatic retry)', () async {
+      final failingRepo = FakeRequestsRepository(
+        onList: ({status, page}) async => throw ApiException(
+          statusCode: 503,
+          code: 'unavailable',
+          message: 'Service unavailable.',
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [requestsRepositoryProvider.overrideWithValue(failingRepo)],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(requestsListControllerProvider.future),
+        throwsA(isA<ApiException>()),
+      );
+      expect(failingRepo.listCalls, hasLength(1));
+    });
   });
 }

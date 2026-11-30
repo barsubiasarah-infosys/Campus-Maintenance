@@ -280,4 +280,5 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
 final requestsListControllerProvider =
     AsyncNotifierProvider<RequestsListController, RequestsListState>(
       RequestsListController.new,
+      retry: (_, _) => null,
     );

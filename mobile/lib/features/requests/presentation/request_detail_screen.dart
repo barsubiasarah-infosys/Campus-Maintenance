@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/error_state.dart';
 import '../../../core/widgets/offline_banner.dart';
 import '../../../core/widgets/priority_dot.dart';
@@ -13,10 +14,18 @@ import '../../../core/widgets/request_photo_gallery.dart';
 import '../../../core/widgets/skeleton_list.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/status_timeline.dart';
+import '../../auth/application/session_controller.dart';
+import '../../auth/application/session_state.dart';
+import '../../auth/domain/auth_user.dart';
+import '../../technician/presentation/add_technician_photos_screen.dart';
+import '../../technician/presentation/complete_job_screen.dart';
 import '../application/request_detail_controller.dart';
 import '../domain/request_models.dart';
+import 'add_evidence_photos_screen.dart';
+import 'edit_request_screen.dart';
 
-/// Requester service-request detail screen (`GET /api/v1/requests/{id}/`).
+/// Shared service-request detail screen (`GET /api/v1/requests/{id}/`) for
+/// requester and technician sessions.
 class RequestDetailScreen extends ConsumerWidget {
   const RequestDetailScreen({super.key, required this.requestId});
 
@@ -24,6 +33,10 @@ class RequestDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final sessionState = ref.watch(sessionControllerProvider);
+    final isTechnicianViewer =
+        sessionState is SessionAuthenticated &&
+        sessionState.user.role == UserRole.technician;
     final detailAsync = ref.watch(requestDetailControllerProvider(requestId));
     final appBarTitle = detailAsync.maybeWhen(
       data: (detail) => detail.referenceNo,
@@ -48,7 +61,9 @@ class RequestDetailScreen extends ConsumerWidget {
                     const SkeletonList(itemCount: 4, itemHeight: 108),
                 error: (error, _) {
                   if (isRequestNotFoundError(error)) {
-                    return const _RequestNotFoundState();
+                    return _RequestNotFoundState(
+                      isTechnicianViewer: isTechnicianViewer,
+                    );
                   }
                   final message = error is ApiException ? error.message : '';
                   return ErrorState(
@@ -62,8 +77,11 @@ class RequestDetailScreen extends ConsumerWidget {
                     },
                   );
                 },
-                data: (detail) =>
-                    _RequestDetailBody(requestId: requestId, detail: detail),
+                data: (detail) => _RequestDetailBody(
+                  requestId: requestId,
+                  detail: detail,
+                  isTechnicianViewer: isTechnicianViewer,
+                ),
               ),
             ),
           ],
@@ -74,12 +92,18 @@ class RequestDetailScreen extends ConsumerWidget {
 }
 
 class _RequestNotFoundState extends StatelessWidget {
-  const _RequestNotFoundState();
+  const _RequestNotFoundState({required this.isTechnicianViewer});
+
+  final bool isTechnicianViewer;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
+    final fallbackRoute = isTechnicianViewer
+        ? AppRoutes.technicianJobs
+        : AppRoutes.requesterRequests;
+    final backLabel = isTechnicianViewer ? 'Back to jobs' : 'Back to requests';
 
     return Center(
       child: SingleChildScrollView(
@@ -115,13 +139,18 @@ class _RequestNotFoundState extends StatelessWidget {
             FilledButton(
               key: const Key('not_found_back_button'),
               onPressed: () {
-                if (context.canPop()) {
-                  context.pop();
+                final router = GoRouter.maybeOf(context);
+                if (router != null) {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go(fallbackRoute);
+                  }
                 } else {
-                  context.go(AppRoutes.requesterRequests);
+                  Navigator.of(context).maybePop();
                 }
               },
-              child: const Text('Back to requests'),
+              child: Text(backLabel),
             ),
           ],
         ),
@@ -130,34 +159,250 @@ class _RequestNotFoundState extends StatelessWidget {
   }
 }
 
-class _RequestDetailBody extends ConsumerWidget {
-  const _RequestDetailBody({required this.requestId, required this.detail});
+class _RequestDetailBody extends ConsumerStatefulWidget {
+  const _RequestDetailBody({
+    required this.requestId,
+    required this.detail,
+    required this.isTechnicianViewer,
+  });
 
   final int requestId;
   final RequestDetail detail;
+  final bool isTechnicianViewer;
 
-  static const Map<String, String> _requesterActionLabels = <String, String>{
-    'edit': 'Edit request',
-    'acknowledge': 'Acknowledge completion',
-  };
+  @override
+  ConsumerState<_RequestDetailBody> createState() => _RequestDetailBodyState();
+}
 
-  List<({String token, String label})> _visibleRequesterActions() {
+class _RequestDetailBodyState extends ConsumerState<_RequestDetailBody> {
+  bool _isAcknowledging = false;
+  bool _isTechnicianActionBusy = false;
+
+  static const List<String> _supportedRequesterTokens = <String>[
+    'acknowledge',
+    'edit',
+    'add_photo',
+  ];
+
+  static const List<String> _supportedTechnicianTokens = <String>[
+    'start',
+    'complete',
+    'add_note',
+    'add_photo',
+  ];
+
+  List<String> _visibleRequesterTokens() {
     // Strictly inspect `detail.availableActions` from the server response.
-    return <({String token, String label})>[
-      for (final token in detail.availableActions)
-        if (_requesterActionLabels.containsKey(token))
-          (token: token, label: _requesterActionLabels[token]!),
+    return <String>[
+      for (final token in widget.detail.availableActions)
+        if (_supportedRequesterTokens.contains(token)) token,
     ];
   }
 
+  List<String> _visibleTechnicianTokens() {
+    // Strictly inspect `detail.availableActions` from the server response.
+    return <String>[
+      for (final token in widget.detail.availableActions)
+        if (_supportedTechnicianTokens.contains(token)) token,
+    ];
+  }
+
+  Future<void> _openStartWorkDialog() async {
+    if (_isTechnicianActionBusy) return;
+
+    final note = await showDialog<String>(
+      context: context,
+      builder: (_) => _StartWorkDialog(referenceNo: widget.detail.referenceNo),
+    );
+    if (!mounted || note == null) return;
+
+    setState(() {
+      _isTechnicianActionBusy = true;
+    });
+
+    final outcome = await ref
+        .read(requestDetailControllerProvider(widget.requestId).notifier)
+        .startWork(note: note);
+
+    if (!mounted) return;
+    setState(() {
+      _isTechnicianActionBusy = false;
+    });
+
+    if (outcome.succeeded && outcome.updatedDetail != null) {
+      final statusLabel = StatusChip.labelFor(outcome.updatedDetail!.status);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Work started. Status is now $statusLabel.')),
+      );
+    } else if (outcome.errorMessage != null) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(outcome.errorMessage!)));
+    }
+  }
+
+  Future<void> _openAddWorkNoteDialog() async {
+    if (_isTechnicianActionBusy) return;
+
+    final added = await showDialog<bool>(
+      context: context,
+      builder: (_) => _AddWorkNoteDialog(requestId: widget.requestId),
+    );
+    if (!mounted || added != true) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text('Work note recorded.')));
+  }
+
+  Future<void> _openAddTechnicianPhotosScreen() async {
+    if (_isTechnicianActionBusy) return;
+    final beforeCount = widget.detail
+        .attachmentsForKind(AttachmentKind.before)
+        .length;
+    final afterCount = widget.detail
+        .attachmentsForKind(AttachmentKind.after)
+        .length;
+    final initialKind = beforeCount >= 5 && afterCount < 5
+        ? AttachmentKind.after
+        : AttachmentKind.before;
+
+    final uploaded = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => AddTechnicianPhotosScreen(
+          requestId: widget.detail.id,
+          referenceNo: widget.detail.referenceNo,
+          existingBeforeCount: beforeCount,
+          existingAfterCount: afterCount,
+          initialKind: initialKind,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (uploaded == true) {
+      await ref
+          .read(requestDetailControllerProvider(widget.requestId).notifier)
+          .refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('Job photos updated.')));
+    }
+  }
+
+  Future<void> _openCompleteJobScreen() async {
+    if (_isTechnicianActionBusy) return;
+    final afterCount = widget.detail
+        .attachmentsForKind(AttachmentKind.after)
+        .length;
+
+    final completed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => CompleteJobScreen(
+          requestId: widget.detail.id,
+          referenceNo: widget.detail.referenceNo,
+          existingAfterCount: afterCount,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (completed == true) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Job marked as completed.')),
+      );
+    }
+  }
+
+  Future<void> _openEditScreen() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => EditRequestScreen(initialDetail: widget.detail),
+      ),
+    );
+    if (!mounted) return;
+    if (saved == true) {
+      await ref
+          .read(requestDetailControllerProvider(widget.requestId).notifier)
+          .refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('Request updated.')));
+    }
+  }
+
+  Future<void> _openAddPhotosScreen() async {
+    final existingCount = widget.detail
+        .attachmentsForKind(AttachmentKind.evidence)
+        .length;
+    final uploaded = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => AddEvidencePhotosScreen(
+          requestId: widget.detail.id,
+          referenceNo: widget.detail.referenceNo,
+          existingEvidenceCount: existingCount,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (uploaded == true) {
+      await ref
+          .read(requestDetailControllerProvider(widget.requestId).notifier)
+          .refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Evidence photos updated.')),
+      );
+    }
+  }
+
+  Future<void> _openAcknowledgeDialog() async {
+    if (_isAcknowledging) return;
+
+    final note = await showDialog<String>(
+      context: context,
+      builder: (_) =>
+          _AcknowledgeConfirmDialog(referenceNo: widget.detail.referenceNo),
+    );
+    if (!mounted || note == null) return;
+
+    setState(() {
+      _isAcknowledging = true;
+    });
+
+    final outcome = await ref
+        .read(requestDetailControllerProvider(widget.requestId).notifier)
+        .acknowledge(note: note);
+
+    if (!mounted) return;
+    setState(() {
+      _isAcknowledging = false;
+    });
+
+    if (outcome.succeeded && outcome.updatedDetail != null) {
+      final newStatusLabel = StatusChip.labelFor(outcome.updatedDetail!.status);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Resolution acknowledged. Status is now $newStatusLabel.',
+          ),
+        ),
+      );
+    } else if (outcome.errorMessage != null) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(outcome.errorMessage!)));
+    }
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final visibleActions = _visibleRequesterActions();
+  Widget build(BuildContext context) {
+    final detail = widget.detail;
+    final requesterTokens = widget.isTechnicianViewer
+        ? const <String>[]
+        : _visibleRequesterTokens();
+    final technicianTokens = widget.isTechnicianViewer
+        ? _visibleTechnicianTokens()
+        : const <String>[];
 
     return RefreshIndicator(
       onRefresh: () async {
         final transientError = await ref
-            .read(requestDetailControllerProvider(requestId).notifier)
+            .read(requestDetailControllerProvider(widget.requestId).notifier)
             .refresh();
         if (transientError != null && context.mounted) {
           ScaffoldMessenger.maybeOf(context)
@@ -169,9 +414,25 @@ class _RequestDetailBody extends ConsumerWidget {
         padding: const EdgeInsets.all(AppSpacing.s16),
         children: <Widget>[
           _HeaderCard(detail: detail),
-          if (visibleActions.isNotEmpty) ...<Widget>[
+          if (technicianTokens.isNotEmpty) ...<Widget>[
             const SizedBox(height: AppSpacing.s12),
-            _RequesterActionsCard(actions: visibleActions),
+            _TechnicianActionsCard(
+              tokens: technicianTokens,
+              isBusy: _isTechnicianActionBusy,
+              onStartWork: _openStartWorkDialog,
+              onCompleteJob: _openCompleteJobScreen,
+              onAddNote: _openAddWorkNoteDialog,
+              onAddPhoto: _openAddTechnicianPhotosScreen,
+            ),
+          ] else if (requesterTokens.isNotEmpty) ...<Widget>[
+            const SizedBox(height: AppSpacing.s12),
+            _RequesterActionsCard(
+              tokens: requesterTokens,
+              isBusy: _isAcknowledging,
+              onEdit: _openEditScreen,
+              onAddPhoto: _openAddPhotosScreen,
+              onAcknowledge: _openAcknowledgeDialog,
+            ),
           ],
           const SizedBox(height: AppSpacing.s12),
           _LocationAndPeopleCard(detail: detail),
@@ -217,6 +478,80 @@ class _RequestDetailBody extends ConsumerWidget {
           const SizedBox(height: AppSpacing.s24),
         ],
       ),
+    );
+  }
+}
+
+class _AcknowledgeConfirmDialog extends StatefulWidget {
+  const _AcknowledgeConfirmDialog({required this.referenceNo});
+
+  final String referenceNo;
+
+  @override
+  State<_AcknowledgeConfirmDialog> createState() =>
+      _AcknowledgeConfirmDialogState();
+}
+
+class _AcknowledgeConfirmDialogState extends State<_AcknowledgeConfirmDialog> {
+  final TextEditingController _noteController = TextEditingController();
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    return AlertDialog(
+      key: const Key('acknowledge_confirm_dialog'),
+      backgroundColor: tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        side: BorderSide(color: tokens.border, width: AppSpacing.hairline),
+      ),
+      title: Text(
+        'Acknowledge completion',
+        style: textTheme.titleLarge?.copyWith(color: tokens.text),
+      ),
+      content: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Confirm that ${widget.referenceNo} has been resolved to close this request.',
+              style: textTheme.bodyMedium?.copyWith(color: tokens.muted),
+            ),
+            const SizedBox(height: AppSpacing.s16),
+            AppTextField(
+              textFieldKey: const Key('acknowledge_note_field'),
+              controller: _noteController,
+              label: 'Note (optional)',
+              hint: 'Add optional feedback about the completed work',
+              keyboardType: TextInputType.multiline,
+              minLines: 2,
+              maxLines: 4,
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          key: const Key('acknowledge_cancel_button'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('acknowledge_confirm_button'),
+          onPressed: () => Navigator.of(context).pop(_noteController.text),
+          child: const Text('Confirm'),
+        ),
+      ],
     );
   }
 }
@@ -333,37 +668,357 @@ class _HeaderCard extends StatelessWidget {
 }
 
 class _RequesterActionsCard extends StatelessWidget {
-  const _RequesterActionsCard({required this.actions});
+  const _RequesterActionsCard({
+    required this.tokens,
+    required this.isBusy,
+    required this.onEdit,
+    required this.onAddPhoto,
+    required this.onAcknowledge,
+  });
 
-  static const String helperNotice = 'Available in the next update';
+  final List<String> tokens;
+  final bool isBusy;
+  final VoidCallback onEdit;
+  final VoidCallback onAddPhoto;
+  final VoidCallback onAcknowledge;
 
-  final List<({String token, String label})> actions;
+  Widget _buildButtonForToken(BuildContext context, String token) {
+    final themeTokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    switch (token) {
+      case 'acknowledge':
+        return PrimaryButton(
+          key: const Key('request_action_acknowledge'),
+          label: isBusy ? 'Acknowledging...' : 'Acknowledge completion',
+          isLoading: isBusy,
+          onPressed: isBusy ? null : onAcknowledge,
+        );
+      case 'edit':
+        return PrimaryButton(
+          key: const Key('request_action_edit'),
+          label: 'Edit request',
+          onPressed: isBusy ? null : onEdit,
+        );
+      case 'add_photo':
+        return SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            key: const Key('request_action_add_photo'),
+            onPressed: isBusy ? null : onAddPhoto,
+            icon: Icon(
+              Icons.add_a_photo_outlined,
+              size: AppSpacing.s20,
+              color: themeTokens.accent,
+            ),
+            label: Text(
+              'Add evidence photo',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelLarge?.copyWith(color: themeTokens.text),
+            ),
+          ),
+        );
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _DetailSectionCard(
+      title: 'Actions',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (var i = 0; i < tokens.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: AppSpacing.s12),
+            _buildButtonForToken(context, tokens[i]),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _TechnicianActionsCard extends StatelessWidget {
+  const _TechnicianActionsCard({
+    required this.tokens,
+    required this.isBusy,
+    required this.onStartWork,
+    required this.onCompleteJob,
+    required this.onAddNote,
+    required this.onAddPhoto,
+  });
+
+  final List<String> tokens;
+  final bool isBusy;
+  final VoidCallback onStartWork;
+  final VoidCallback onCompleteJob;
+  final VoidCallback onAddNote;
+  final VoidCallback onAddPhoto;
+
+  Widget _buildButtonForToken(BuildContext context, String token) {
+    final themeTokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    switch (token) {
+      case 'start':
+        return PrimaryButton(
+          key: const Key('request_action_start'),
+          label: isBusy ? 'Starting...' : 'Start work',
+          isLoading: isBusy,
+          onPressed: isBusy ? null : onStartWork,
+        );
+      case 'complete':
+        return PrimaryButton(
+          key: const Key('request_action_complete'),
+          label: 'Mark completed',
+          onPressed: isBusy ? null : onCompleteJob,
+        );
+      case 'add_note':
+        return SizedBox(
+          width: double.infinity,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: AppSpacing.minTouchTarget,
+            ),
+            child: OutlinedButton.icon(
+              key: const Key('request_action_add_note'),
+              onPressed: isBusy ? null : onAddNote,
+              icon: Icon(
+                Icons.note_add_outlined,
+                size: AppSpacing.s20,
+                color: themeTokens.accent,
+              ),
+              label: Text(
+                'Add work note',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelLarge?.copyWith(color: themeTokens.text),
+              ),
+            ),
+          ),
+        );
+      case 'add_photo':
+        return SizedBox(
+          width: double.infinity,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: AppSpacing.minTouchTarget,
+            ),
+            child: OutlinedButton.icon(
+              key: const Key('request_action_add_photo'),
+              onPressed: isBusy ? null : onAddPhoto,
+              icon: Icon(
+                Icons.add_a_photo_outlined,
+                size: AppSpacing.s20,
+                color: themeTokens.accent,
+              ),
+              label: Text(
+                'Add photo',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelLarge?.copyWith(color: themeTokens.text),
+              ),
+            ),
+          ),
+        );
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _DetailSectionCard(
+      title: 'Actions',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (var i = 0; i < tokens.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: AppSpacing.s12),
+            _buildButtonForToken(context, tokens[i]),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StartWorkDialog extends StatefulWidget {
+  const _StartWorkDialog({required this.referenceNo});
+
+  final String referenceNo;
+
+  @override
+  State<_StartWorkDialog> createState() => _StartWorkDialogState();
+}
+
+class _StartWorkDialogState extends State<_StartWorkDialog> {
+  final TextEditingController _noteController = TextEditingController();
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
 
-    return _DetailSectionCard(
-      title: 'Actions',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          for (var i = 0; i < actions.length; i++) ...<Widget>[
-            if (i > 0) const SizedBox(height: AppSpacing.s12),
-            PrimaryButton(
-              key: Key('request_action_${actions[i].token}'),
-              label: actions[i].label,
-              onPressed: null,
+    return AlertDialog(
+      key: const Key('start_work_dialog'),
+      backgroundColor: tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        side: BorderSide(color: tokens.border, width: AppSpacing.hairline),
+      ),
+      title: Text(
+        'Start work',
+        style: textTheme.titleLarge?.copyWith(color: tokens.text),
+      ),
+      content: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Begin on-site work for ${widget.referenceNo}.',
+              style: textTheme.bodyMedium?.copyWith(color: tokens.muted),
+            ),
+            const SizedBox(height: AppSpacing.s16),
+            AppTextField(
+              textFieldKey: const Key('start_work_note_field'),
+              controller: _noteController,
+              label: 'Note (optional)',
+              hint: 'Add an optional arrival or inspection note',
+              keyboardType: TextInputType.multiline,
+              minLines: 2,
+              maxLines: 4,
             ),
           ],
-          const SizedBox(height: AppSpacing.s8),
-          Text(
-            helperNotice,
-            style: textTheme.bodySmall?.copyWith(color: tokens.muted),
-          ),
-        ],
+        ),
       ),
+      actions: <Widget>[
+        TextButton(
+          key: const Key('start_work_cancel_button'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('start_work_confirm_button'),
+          onPressed: () => Navigator.of(context).pop(_noteController.text),
+          child: const Text('Start work'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddWorkNoteDialog extends ConsumerStatefulWidget {
+  const _AddWorkNoteDialog({required this.requestId});
+
+  final int requestId;
+
+  @override
+  ConsumerState<_AddWorkNoteDialog> createState() => _AddWorkNoteDialogState();
+}
+
+class _AddWorkNoteDialogState extends ConsumerState<_AddWorkNoteDialog> {
+  final TextEditingController _notesController = TextEditingController();
+  bool _isSaving = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_isSaving) return;
+    final trimmed = _notesController.text.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _errorText = 'Enter your work notes before saving.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _errorText = null;
+    });
+
+    final outcome = await ref
+        .read(requestDetailControllerProvider(widget.requestId).notifier)
+        .addWorkLog(notes: trimmed);
+
+    if (!mounted) return;
+    if (outcome.succeeded) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+
+    setState(() {
+      _isSaving = false;
+      _errorText = outcome.errorMessage ?? 'Unable to save work note.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    return AlertDialog(
+      key: const Key('add_work_note_dialog'),
+      backgroundColor: tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        side: BorderSide(color: tokens.border, width: AppSpacing.hairline),
+      ),
+      title: Text(
+        'Add work note',
+        style: textTheme.titleLarge?.copyWith(color: tokens.text),
+      ),
+      content: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        child: AppTextField(
+          textFieldKey: const Key('add_work_note_field'),
+          controller: _notesController,
+          label: 'Work notes',
+          hint: 'Record diagnostic findings, parts used, or progress',
+          errorText: _errorText,
+          enabled: !_isSaving,
+          keyboardType: TextInputType.multiline,
+          minLines: 3,
+          maxLines: 5,
+          onChanged: (_) {
+            if (_errorText != null) {
+              setState(() {
+                _errorText = null;
+              });
+            }
+          },
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          key: const Key('add_work_note_cancel_button'),
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('add_work_note_save_button'),
+          onPressed: _isSaving ? null : _save,
+          child: Text(_isSaving ? 'Saving...' : 'Save note'),
+        ),
+      ],
     );
   }
 }

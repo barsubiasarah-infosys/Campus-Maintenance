@@ -394,6 +394,51 @@ class RequestSummary {
   );
 }
 
+/// Priority choices for creating or editing a service request, mapped strictly
+/// to `ServiceRequestPriorityEnum` in `docs/api/openapi.yaml`.
+enum RequestPriorityOption {
+  low(label: 'Low', wireValue: 'low'),
+  medium(label: 'Medium', wireValue: 'medium'),
+  high(label: 'High', wireValue: 'high'),
+  urgent(label: 'Urgent', wireValue: 'urgent');
+
+  const RequestPriorityOption({required this.label, required this.wireValue});
+
+  final String label;
+  final String wireValue;
+}
+
+/// Request payload for `POST /api/v1/requests/` (`ServiceRequestCreateRequest`).
+@immutable
+class CreateRequestInput {
+  const CreateRequestInput({
+    required this.categoryId,
+    required this.buildingId,
+    this.roomId,
+    required this.title,
+    required this.description,
+    this.priority = 'medium',
+  });
+
+  final int categoryId;
+  final int buildingId;
+  final int? roomId;
+  final String title;
+  final String description;
+  final String priority;
+
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'category': categoryId,
+      'building': buildingId,
+      'room': roomId,
+      'title': title.trim(),
+      'description': description.trim(),
+      'priority': priority.trim(),
+    };
+  }
+}
+
 /// Wire values for `RequestAttachment.kind` in `docs/api/openapi.yaml`.
 abstract final class AttachmentKind {
   static const String evidence = 'evidence';

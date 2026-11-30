@@ -6,6 +6,7 @@ import 'package:campusfix/core/network/paged_response.dart';
 import 'package:campusfix/core/theme/app_theme.dart';
 import 'package:campusfix/core/theme/app_tokens.dart';
 import 'package:campusfix/core/widgets/offline_banner.dart';
+import 'package:campusfix/core/widgets/photo_picker.dart';
 import 'package:campusfix/core/widgets/primary_button.dart';
 import 'package:campusfix/core/widgets/request_photo_gallery.dart';
 import 'package:campusfix/core/widgets/status_timeline.dart';
@@ -87,6 +88,52 @@ class _DetailTestRequestsRepository implements RequestsRepository {
       previous: null,
       results: const <RequestSummary>[],
     );
+  }
+
+  @override
+  Future<RequestDetail> create(CreateRequestInput input) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> update({
+    required int id,
+    required Map<String, Object?> fields,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> acknowledge({required int id, String? note}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> startWork({required int id, String? note}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<WorkLogItem> addWorkLog({required int id, required String notes}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> completeWork({
+    required int id,
+    required String completionNotes,
+    String? note,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestAttachment> uploadAttachment({
+    required int requestId,
+    required PickedPhoto photo,
+    required String kind,
+  }) {
+    throw UnimplementedError();
   }
 }
 
@@ -289,11 +336,13 @@ RequestDetail _parseSampleDetail({
 }
 
 Widget _buildDetailScreenApp({
+  Key? scopeKey,
   required int requestId,
   required RequestsRepository repository,
   Set<String> failingImageUrls = const <String>{},
 }) {
   return ProviderScope(
+    key: scopeKey,
     overrides: [
       connectivitySourceProvider.overrideWithValue(
         const _AlwaysOnlineConnectivitySource(),
@@ -431,7 +480,7 @@ void main() {
 
   group('Server-driven available_actions buttons on RequestDetailScreen', () {
     testWidgets(
-      'submitted with ["edit", "add_photo"] shows disabled Edit button + helper text only',
+      'submitted with ["edit", "add_photo"] shows enabled Edit and Add photo buttons only',
       (tester) async {
         final repo = _DetailTestRequestsRepository(
           onGet: (_) async => _parseSampleDetail(
@@ -448,9 +497,16 @@ void main() {
         final editButtonFinder = find.byKey(const Key('request_action_edit'));
         expect(editButtonFinder, findsOneWidget);
         final editButton = tester.widget<PrimaryButton>(editButtonFinder);
-        expect(editButton.onPressed, isNull);
+        expect(editButton.onPressed, isNotNull);
         expect(find.text('Edit request'), findsOneWidget);
-        expect(find.text('Available in the next update'), findsOneWidget);
+
+        final addPhotoFinder = find.byKey(
+          const Key('request_action_add_photo'),
+        );
+        expect(addPhotoFinder, findsOneWidget);
+        expect(find.text('Add evidence photo'), findsOneWidget);
+
+        expect(find.text('Available in the next update'), findsNothing);
         expect(
           find.byKey(const Key('request_action_acknowledge')),
           findsNothing,
@@ -459,7 +515,7 @@ void main() {
     );
 
     testWidgets(
-      'completed with ["acknowledge"] shows disabled Acknowledge button + helper text',
+      'completed with ["acknowledge"] shows enabled Acknowledge button only',
       (tester) async {
         final repo = _DetailTestRequestsRepository(
           onGet: (_) async => _parseSampleDetail(
@@ -478,10 +534,11 @@ void main() {
         );
         expect(ackButtonFinder, findsOneWidget);
         final ackButton = tester.widget<PrimaryButton>(ackButtonFinder);
-        expect(ackButton.onPressed, isNull);
+        expect(ackButton.onPressed, isNotNull);
         expect(find.text('Acknowledge completion'), findsOneWidget);
-        expect(find.text('Available in the next update'), findsOneWidget);
+        expect(find.text('Available in the next update'), findsNothing);
         expect(find.byKey(const Key('request_action_edit')), findsNothing);
+        expect(find.byKey(const Key('request_action_add_photo')), findsNothing);
       },
     );
 
@@ -502,11 +559,11 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('request_action_edit')), findsNothing);
+        expect(find.byKey(const Key('request_action_add_photo')), findsNothing);
         expect(
           find.byKey(const Key('request_action_acknowledge')),
           findsNothing,
         );
-        expect(find.text('Available in the next update'), findsNothing);
       },
     );
   });
@@ -546,7 +603,12 @@ void main() {
         expect(find.text('Unavailable'), findsOneWidget);
 
         // Tap Evidence thumbnail -> opens full-screen viewer with InteractiveViewer and >=48px close target
-        await tester.tap(find.byKey(const Key('gallery_thumbnail_101')));
+        final evidenceThumbFinder = find.byKey(
+          const Key('gallery_thumbnail_101'),
+        );
+        await tester.ensureVisible(evidenceThumbFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(evidenceThumbFinder);
         await tester.pumpAndSettle();
 
         expect(
@@ -576,7 +638,12 @@ void main() {
         expect(find.byKey(const Key('photo_fullscreen_viewer')), findsNothing);
 
         // Tap broken After thumbnail -> viewer shows "Unable to load photo" placeholder
-        await tester.tap(find.byKey(const Key('gallery_thumbnail_102')));
+        final brokenAfterThumbFinder = find.byKey(
+          const Key('gallery_thumbnail_102'),
+        );
+        await tester.ensureVisible(brokenAfterThumbFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(brokenAfterThumbFinder);
         await tester.pumpAndSettle();
         expect(find.text('Unable to load photo'), findsOneWidget);
         await tester.tap(find.byKey(const Key('photo_viewer_close_button')));
@@ -597,12 +664,17 @@ void main() {
         );
 
         await tester.pumpWidget(
-          _buildDetailScreenApp(requestId: 999, repository: notFoundRepo),
+          _buildDetailScreenApp(
+            scopeKey: const ValueKey<String>('not_found_scope'),
+            requestId: 999,
+            repository: notFoundRepo,
+          ),
         );
         await tester.pumpAndSettle();
 
         expect(find.text('Request not found'), findsOneWidget);
         expect(find.byKey(const Key('not_found_back_button')), findsOneWidget);
+        expect(notFoundRepo.getCalls, <int>[999]);
 
         // 2. Transient network error -> ErrorState -> Retry loads detail
         var shouldFail = true;
@@ -620,7 +692,11 @@ void main() {
         );
 
         await tester.pumpWidget(
-          _buildDetailScreenApp(requestId: 27, repository: retryRepo),
+          _buildDetailScreenApp(
+            scopeKey: const ValueKey<String>('retry_scope'),
+            requestId: 27,
+            repository: retryRepo,
+          ),
         );
         await tester.pumpAndSettle();
 

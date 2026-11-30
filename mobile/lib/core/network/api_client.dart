@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/auth/data/server_address_storage.dart';
 import '../../features/auth/data/session_storage.dart';
 import '../config/app_config.dart';
 import '../utils/url_utils.dart';
@@ -15,14 +16,18 @@ import 'paged_response.dart';
 class ApiClient {
   ApiClient({
     required SessionStore sessionStore,
+    this._serverAddressStore,
     String baseUrl = AppConfig.apiBaseUrl,
     bool isRelease = kReleaseMode,
+    bool? debugOverrideEnabled,
     HttpClientAdapter? httpClientAdapter,
     SessionExpiredCallback? onSessionExpired,
     SessionExpirationDispatcher? expirationDispatcher,
   }) : baseUri = ensureTrailingSlashUri(
          AppConfig.validateApiBaseUrl(url: baseUrl, isRelease: isRelease),
-       ) {
+       ),
+       _allowDebugOverride =
+           kDebugMode && !isRelease && (debugOverrideEnabled ?? !isRelease) {
     final dio = Dio(
       BaseOptions(
         baseUrl: baseUri.toString(),
@@ -62,10 +67,40 @@ class ApiClient {
   static const Duration connectTimeout = Duration(seconds: 15);
   static const Duration receiveTimeout = Duration(seconds: 30);
 
+  /// Compile-time default base URI validated at startup.
   final Uri baseUri;
+  final ServerAddressStore? _serverAddressStore;
+  final bool _allowDebugOverride;
   late final Dio _dio;
 
   BaseOptions get options => _dio.options;
+
+  Future<Uri> _resolveRequestBaseUri() async {
+    if (!kDebugMode || !_allowDebugOverride) {
+      return baseUri;
+    }
+    final store = _serverAddressStore;
+    if (store == null) {
+      return baseUri;
+    }
+    final rawOverride = await store.readOverride();
+    final parsedOverride = AppConfig.tryParseDebugServerOverride(
+      rawOverride,
+      debugEnabled: _allowDebugOverride,
+    );
+    if (parsedOverride == null) {
+      return baseUri;
+    }
+    return ensureTrailingSlashUri(parsedOverride);
+  }
+
+  Options _withActiveBaseUri(Options? options, Uri activeBaseUri) {
+    final mergedExtra = <String, dynamic>{
+      ...?options?.extra,
+      AuthInterceptor.activeBaseUriExtraKey: activeBaseUri,
+    };
+    return (options ?? Options()).copyWith(extra: mergedExtra);
+  }
 
   Future<Response<T>> get<T>(
     String path, {
@@ -73,15 +108,17 @@ class ApiClient {
     Options? options,
     CancelToken? cancelToken,
   }) {
-    final safePath = _normalizeRelativeEndpointPath(path);
-    return _guardRequest(
-      () => _dio.get<T>(
-        safePath,
+    return _guardRequest(() async {
+      final activeBaseUri = await _resolveRequestBaseUri();
+      final targetUri = _resolveEndpointUri(path, activeBaseUri);
+      _dio.options.baseUrl = activeBaseUri.toString();
+      return _dio.get<T>(
+        targetUri.toString(),
         queryParameters: queryParameters,
-        options: options,
+        options: _withActiveBaseUri(options, activeBaseUri),
         cancelToken: cancelToken,
-      ),
-    );
+      );
+    });
   }
 
   Future<Response<T>> post<T>(
@@ -91,16 +128,18 @@ class ApiClient {
     Options? options,
     CancelToken? cancelToken,
   }) {
-    final safePath = _normalizeRelativeEndpointPath(path);
-    return _guardRequest(
-      () => _dio.post<T>(
-        safePath,
+    return _guardRequest(() async {
+      final activeBaseUri = await _resolveRequestBaseUri();
+      final targetUri = _resolveEndpointUri(path, activeBaseUri);
+      _dio.options.baseUrl = activeBaseUri.toString();
+      return _dio.post<T>(
+        targetUri.toString(),
         data: data,
         queryParameters: queryParameters,
-        options: options,
+        options: _withActiveBaseUri(options, activeBaseUri),
         cancelToken: cancelToken,
-      ),
-    );
+      );
+    });
   }
 
   Future<Response<T>> patch<T>(
@@ -110,16 +149,18 @@ class ApiClient {
     Options? options,
     CancelToken? cancelToken,
   }) {
-    final safePath = _normalizeRelativeEndpointPath(path);
-    return _guardRequest(
-      () => _dio.patch<T>(
-        safePath,
+    return _guardRequest(() async {
+      final activeBaseUri = await _resolveRequestBaseUri();
+      final targetUri = _resolveEndpointUri(path, activeBaseUri);
+      _dio.options.baseUrl = activeBaseUri.toString();
+      return _dio.patch<T>(
+        targetUri.toString(),
         data: data,
         queryParameters: queryParameters,
-        options: options,
+        options: _withActiveBaseUri(options, activeBaseUri),
         cancelToken: cancelToken,
-      ),
-    );
+      );
+    });
   }
 
   Future<Response<T>> delete<T>(
@@ -129,16 +170,18 @@ class ApiClient {
     Options? options,
     CancelToken? cancelToken,
   }) {
-    final safePath = _normalizeRelativeEndpointPath(path);
-    return _guardRequest(
-      () => _dio.delete<T>(
-        safePath,
+    return _guardRequest(() async {
+      final activeBaseUri = await _resolveRequestBaseUri();
+      final targetUri = _resolveEndpointUri(path, activeBaseUri);
+      _dio.options.baseUrl = activeBaseUri.toString();
+      return _dio.delete<T>(
+        targetUri.toString(),
         data: data,
         queryParameters: queryParameters,
-        options: options,
+        options: _withActiveBaseUri(options, activeBaseUri),
         cancelToken: cancelToken,
-      ),
-    );
+      );
+    });
   }
 
   /// Loads a paginated `/api/v1/` endpoint by relative [path] and optional
@@ -169,15 +212,16 @@ class ApiClient {
   }
 
   /// Loads the next (or previous) page from a server-provided pagination URL
-  /// after verifying its origin and API path match [baseUri].
+  /// after verifying its origin and API path match the active base URI.
   Future<PagedResponse<T>> getPageFromUrl<T>(
     String paginationUrl, {
     required T Function(Map<String, dynamic> item) itemFromJson,
     CancelToken? cancelToken,
   }) async {
+    final activeBaseUri = await _resolveRequestBaseUri();
     final validatedUri = tryValidatePaginationUri(
       paginationUrl,
-      configuredBaseUri: baseUri,
+      configuredBaseUri: activeBaseUri,
     );
     if (validatedUri == null) {
       throw ApiException(
@@ -187,9 +231,14 @@ class ApiClient {
       );
     }
 
-    final response = await _guardRequest(
-      () => _dio.getUri<Object?>(validatedUri, cancelToken: cancelToken),
-    );
+    final response = await _guardRequest(() {
+      _dio.options.baseUrl = activeBaseUri.toString();
+      return _dio.getUri<Object?>(
+        validatedUri,
+        options: _withActiveBaseUri(null, activeBaseUri),
+        cancelToken: cancelToken,
+      );
+    });
     return PagedResponse<T>.fromJson(response.data, itemFromJson);
   }
 
@@ -197,7 +246,7 @@ class ApiClient {
     _dio.close(force: force);
   }
 
-  String _normalizeRelativeEndpointPath(String rawPath) {
+  Uri _resolveEndpointUri(String rawPath, Uri activeBaseUri) {
     final trimmed = rawPath.trim();
     if (trimmed.isEmpty || trimmed.startsWith('//')) {
       throw ApiException(
@@ -217,17 +266,18 @@ class ApiClient {
     }
 
     if (parsed.hasScheme || parsed.hasAuthority) {
-      if (!isSameHttpOrigin(baseUri, parsed)) {
+      if (!isSameHttpOrigin(activeBaseUri, parsed)) {
         throw ApiException(
           statusCode: null,
           code: ApiException.unknownErrorCode,
           message: ApiException.unknownErrorMessage,
         );
       }
-      return parsed.toString();
+      return parsed;
     }
 
-    return trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
+    final relative = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
+    return activeBaseUri.resolve(relative);
   }
 
   Future<Response<T>> _guardRequest<T>(
@@ -257,8 +307,15 @@ final sessionExpirationDispatcherProvider =
     });
 
 final apiClientProvider = Provider<ApiClient>((ref) {
+  final debugEnabled = AppConfig.isDebugOverrideActive(
+    debugEnabled: ref.watch(debugModeEnabledProvider),
+  );
   final client = ApiClient(
     sessionStore: ref.watch(sessionStorageProvider),
+    serverAddressStore: debugEnabled
+        ? ref.watch(serverAddressStorageProvider)
+        : null,
+    debugOverrideEnabled: debugEnabled,
     expirationDispatcher: ref.watch(sessionExpirationDispatcherProvider),
   );
   ref.onDispose(client.close);

@@ -1,30 +1,42 @@
 import 'dart:async';
 
 import 'package:campusfix/app.dart';
+import 'package:campusfix/core/config/app_config.dart';
 import 'package:campusfix/core/network/api_client.dart';
 import 'package:campusfix/core/network/api_exception.dart';
 import 'package:campusfix/core/network/auth_interceptor.dart';
 import 'package:campusfix/features/auth/application/session_controller.dart';
 import 'package:campusfix/features/auth/application/session_state.dart';
 import 'package:campusfix/features/auth/data/auth_repository.dart';
+import 'package:campusfix/features/auth/data/server_address_storage.dart';
 import 'package:campusfix/features/auth/data/session_storage.dart';
 import 'package:campusfix/features/auth/domain/auth_user.dart';
+import 'package:dio/dio.dart' show ResponseBody;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/api_client_test.dart'
+    show FakeHttpClientAdapter, jsonResponse;
 import '../../helpers/pump_app.dart';
 import 'auth_fakes.dart';
 
 Widget _buildAuthTestApp({
   required SessionStore sessionStore,
   required AuthRepository authRepository,
+  ServerAddressStore? serverAddressStore,
+  bool? debugModeEnabled,
   SessionExpirationDispatcher? expirationDispatcher,
 }) {
   return ProviderScope(
     overrides: [
       sessionStorageProvider.overrideWithValue(sessionStore),
       authRepositoryProvider.overrideWithValue(authRepository),
+      serverAddressStorageProvider.overrideWithValue(
+        serverAddressStore ?? ServerAddressStorage.inMemory(),
+      ),
+      if (debugModeEnabled != null)
+        debugModeEnabledProvider.overrideWithValue(debugModeEnabled),
       if (expirationDispatcher != null)
         sessionExpirationDispatcherProvider.overrideWithValue(
           expirationDispatcher,
@@ -51,6 +63,33 @@ void main() {
         expect(find.byKey(const Key('login_email_field')), findsOneWidget);
         expect(find.byKey(const Key('login_password_field')), findsOneWidget);
         expect(find.byKey(const Key('login_submit_button')), findsOneWidget);
+        expect(
+          find.byKey(const Key('login_server_address_field')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testScreenAtRequiredViewports(
+      'LoginScreen with debug Server address field renders without overflow',
+      buildApp: () => _buildAuthTestApp(
+        sessionStore: SessionStorage.inMemory(),
+        authRepository: FakeAuthRepository(),
+        debugModeEnabled: true,
+      ),
+      verify: (tester, viewport) async {
+        expect(
+          find.byKey(const Key('login_server_address_field')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('login_server_address_save_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('login_server_address_reset_button')),
+          findsOneWidget,
+        );
       },
     );
 
@@ -425,7 +464,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.text('My Requests'), findsNWidgets(2));
+          expect(find.text('My Requests'), findsOneWidget);
         },
       );
     },
@@ -466,14 +505,19 @@ void main() {
         expect(find.text('09171000004'), findsOneWidget);
 
         // Cancel keeps session active.
-        await tester.tap(find.byKey(const Key('profile_sign_out_button')));
+        final signOutFinder = find.byKey(const Key('profile_sign_out_button'));
+        await tester.ensureVisible(signOutFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(signOutFinder);
         await tester.pumpAndSettle();
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
         expect(await storage.readToken(), 'tok_prof_logout');
 
         // Confirm signs out locally even when server logout throws network_error.
-        await tester.tap(find.byKey(const Key('profile_sign_out_button')));
+        await tester.ensureVisible(signOutFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(signOutFinder);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('confirm_logout_button')));
         await tester.pumpAndSettle();
@@ -512,7 +556,10 @@ void main() {
         await tester.pumpAndSettle();
 
         // Open the Sign-out confirmation dialog.
-        await tester.tap(find.byKey(const Key('profile_sign_out_button')));
+        final signOutFinder = find.byKey(const Key('profile_sign_out_button'));
+        await tester.ensureVisible(signOutFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(signOutFinder);
         await tester.pumpAndSettle();
         expect(
           find.text('Are you sure you want to sign out of CampusFix?'),
@@ -538,6 +585,208 @@ void main() {
         );
         expect(find.byKey(const Key('login_email_field')), findsOneWidget);
         expect(repo.logoutCalls, 0);
+      },
+    );
+  });
+
+  group('Debug-only Server address field on LoginScreen', () {
+    ResponseBody invalidCredentialsResponse() => jsonResponse(<String, Object>{
+      'error': <String, Object>{
+        'code': 'auth_failed',
+        'message': 'Invalid email or password.',
+        'details': const <String, Object>{},
+      },
+    }, statusCode: 401);
+
+    testWidgets(
+      'hides Server address field and ignores stored override when debug flag is false',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final serverStore = ServerAddressStorage.inMemory(
+          initialUrl: 'http://192.168.43.131:8000/api/v1',
+        );
+        final adapter = FakeHttpClientAdapter(
+          (options) async => invalidCredentialsResponse(),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sessionStorageProvider.overrideWithValue(
+                SessionStorage.inMemory(),
+              ),
+              serverAddressStorageProvider.overrideWithValue(serverStore),
+              debugModeEnabledProvider.overrideWithValue(false),
+              apiClientProvider.overrideWith((ref) {
+                final debugEnabled = AppConfig.isDebugOverrideActive(
+                  debugEnabled: ref.watch(debugModeEnabledProvider),
+                );
+                final client = ApiClient(
+                  sessionStore: ref.watch(sessionStorageProvider),
+                  serverAddressStore: debugEnabled
+                      ? ref.watch(serverAddressStorageProvider)
+                      : null,
+                  debugOverrideEnabled: debugEnabled,
+                  httpClientAdapter: adapter,
+                );
+                ref.onDispose(client.close);
+                return client;
+              }),
+            ],
+            child: const CampusFixApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('login_server_address_field')),
+          findsNothing,
+        );
+        expect(find.text('Server address'), findsNothing);
+
+        await tester.enterText(
+          find.byKey(const Key('login_email_field')),
+          'requester1@campusfix.test',
+        );
+        await tester.enterText(
+          find.byKey(const Key('login_password_field')),
+          'wrongpass',
+        );
+        await tester.tap(find.byKey(const Key('login_submit_button')));
+        await tester.pumpAndSettle();
+
+        expect(
+          adapter.recordedRequests.single.uri.toString(),
+          'http://localhost:8000/api/v1/auth/login/',
+        );
+      },
+    );
+
+    testWidgets(
+      'prefills default URL, validates invalid input, saves hotspot URL for ApiClient, and resets to default',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final serverStore = ServerAddressStorage.inMemory();
+        final adapter = FakeHttpClientAdapter(
+          (options) async => invalidCredentialsResponse(),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sessionStorageProvider.overrideWithValue(
+                SessionStorage.inMemory(),
+              ),
+              serverAddressStorageProvider.overrideWithValue(serverStore),
+              debugModeEnabledProvider.overrideWithValue(true),
+              apiClientProvider.overrideWith((ref) {
+                final client = ApiClient(
+                  sessionStore: ref.watch(sessionStorageProvider),
+                  serverAddressStore: ref.watch(serverAddressStorageProvider),
+                  isRelease: false,
+                  httpClientAdapter: adapter,
+                );
+                ref.onDispose(client.close);
+                return client;
+              }),
+            ],
+            child: const CampusFixApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final fieldFinder = find.byKey(const Key('login_server_address_field'));
+        final saveFinder = find.byKey(
+          const Key('login_server_address_save_button'),
+        );
+        final resetFinder = find.byKey(
+          const Key('login_server_address_reset_button'),
+        );
+
+        // 1. Prefilled with compile-time default base URL
+        expect(
+          tester.widget<TextField>(fieldFinder).controller!.text,
+          AppConfig.apiBaseUrl,
+        );
+
+        // 2. Rejects invalid URL (missing scheme) and does not store
+        await tester.ensureVisible(fieldFinder);
+        await tester.pumpAndSettle();
+        await tester.enterText(fieldFinder, '192.168.43.131:8000/api/v1');
+        await tester.ensureVisible(saveFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(saveFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Server address must start with http:// or https://.'),
+          findsOneWidget,
+        );
+        expect(await serverStore.readOverride(), isNull);
+
+        // 3. Rejects URL with scheme but empty host
+        await tester.enterText(fieldFinder, 'http:///api/v1');
+        await tester.tap(saveFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Enter a valid server address with a host (for example, http://192.168.43.1:8000/api/v1).',
+          ),
+          findsOneWidget,
+        );
+        expect(await serverStore.readOverride(), isNull);
+
+        // 4. Saves valid hotspot URL and ApiClient uses it on sign-in
+        const hotspotUrl = 'http://192.168.43.131:8000/api/v1';
+        await tester.enterText(fieldFinder, hotspotUrl);
+        await tester.tap(saveFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Server address saved.'), findsOneWidget);
+        expect(await serverStore.readOverride(), hotspotUrl);
+
+        await tester.enterText(
+          find.byKey(const Key('login_email_field')),
+          'requester1@campusfix.test',
+        );
+        await tester.enterText(
+          find.byKey(const Key('login_password_field')),
+          'wrongpass',
+        );
+        final submitFinder = find.byKey(const Key('login_submit_button'));
+        await tester.ensureVisible(submitFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          adapter.recordedRequests.last.uri.toString(),
+          'http://192.168.43.131:8000/api/v1/auth/login/',
+        );
+
+        // 5. Reset clears stored override, restores field text, and ApiClient uses default
+        await tester.ensureVisible(resetFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(resetFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Reset to default server address.'), findsOneWidget);
+        expect(await serverStore.readOverride(), isNull);
+        expect(
+          tester.widget<TextField>(fieldFinder).controller!.text,
+          AppConfig.apiBaseUrl,
+        );
+
+        await tester.ensureVisible(submitFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          adapter.recordedRequests.last.uri.toString(),
+          'http://localhost:8000/api/v1/auth/login/',
+        );
       },
     );
   });

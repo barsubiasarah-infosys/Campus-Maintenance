@@ -61,11 +61,9 @@ class AuthInterceptor extends Interceptor {
     required this._sessionStore,
     required Uri configuredBaseUri,
     this._onSessionExpired,
-  }) : _configuredBaseUri = ensureTrailingSlashUri(configuredBaseUri),
-       _normalizedLoginPath = _stripTrailingSlash(
-         ensureTrailingSlashUri(configuredBaseUri).resolve('auth/login/').path,
-       );
+  }) : _configuredBaseUri = ensureTrailingSlashUri(configuredBaseUri);
 
+  static const String activeBaseUriExtraKey = '_campusfix_active_base_uri';
   static const String _requestEpochExtraKey = '_campusfix_auth_epoch';
   static const String _sentTokenExtraKey = '_campusfix_sent_token';
   static const String _authorizationHeader = 'Authorization';
@@ -73,12 +71,19 @@ class AuthInterceptor extends Interceptor {
   final SessionStore _sessionStore;
   final Uri _configuredBaseUri;
   final SessionExpiredCallback? _onSessionExpired;
-  final String _normalizedLoginPath;
 
   int _clearEpoch = 0;
   bool _expirationNotified = false;
   bool _isNotifyingCallback = false;
   Future<void> _serialQueue = Future<void>.value();
+
+  Uri _effectiveBaseUriFor(RequestOptions options) {
+    final override = options.extra[activeBaseUriExtraKey];
+    if (override is Uri) {
+      return ensureTrailingSlashUri(override);
+    }
+    return _configuredBaseUri;
+  }
 
   @override
   Future<void> onRequest(
@@ -86,9 +91,10 @@ class AuthInterceptor extends Interceptor {
     RequestInterceptorHandler handler,
   ) async {
     final requestUri = options.uri;
+    final activeBaseUri = _effectiveBaseUriFor(options);
 
     // Never forward or attach Authorization headers to a different origin.
-    if (!isSameHttpOrigin(_configuredBaseUri, requestUri)) {
+    if (!isSameHttpOrigin(activeBaseUri, requestUri)) {
       options.headers.remove(_authorizationHeader);
       options.extra.remove(_sentTokenExtraKey);
       handler.next(options);
@@ -96,7 +102,7 @@ class AuthInterceptor extends Interceptor {
     }
 
     // Do not attach stale tokens to the exact POST auth/login/ endpoint.
-    if (_isExactLoginRequest(options)) {
+    if (_isExactLoginRequest(options, activeBaseUri)) {
       options.headers.remove(_authorizationHeader);
       options.extra.remove(_sentTokenExtraKey);
       handler.next(options);
@@ -124,9 +130,10 @@ class AuthInterceptor extends Interceptor {
     DioException err,
     ErrorInterceptorHandler handler,
   ) async {
+    final activeBaseUri = _effectiveBaseUriFor(err.requestOptions);
     if (err.response?.statusCode != 401 ||
-        _isExactLoginRequest(err.requestOptions) ||
-        !isSameHttpOrigin(_configuredBaseUri, err.requestOptions.uri)) {
+        _isExactLoginRequest(err.requestOptions, activeBaseUri) ||
+        !isSameHttpOrigin(activeBaseUri, err.requestOptions.uri)) {
       handler.next(err);
       return;
     }
@@ -192,15 +199,18 @@ class AuthInterceptor extends Interceptor {
     handler.next(err.copyWith(error: mapped));
   }
 
-  bool _isExactLoginRequest(RequestOptions options) {
+  bool _isExactLoginRequest(RequestOptions options, Uri activeBaseUri) {
     if (options.method.toUpperCase() != 'POST') {
       return false;
     }
     final requestUri = options.uri;
-    if (!isSameHttpOrigin(_configuredBaseUri, requestUri)) {
+    if (!isSameHttpOrigin(activeBaseUri, requestUri)) {
       return false;
     }
-    return _stripTrailingSlash(requestUri.path) == _normalizedLoginPath;
+    final expectedLoginPath = _stripTrailingSlash(
+      activeBaseUri.resolve('auth/login/').path,
+    );
+    return _stripTrailingSlash(requestUri.path) == expectedLoginPath;
   }
 
   static SessionExpirationReason _classifyReason(String code) {

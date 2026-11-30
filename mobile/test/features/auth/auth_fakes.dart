@@ -34,35 +34,48 @@ class RecordedLoginCall {
 }
 
 class FakeAuthRepository implements AuthRepository {
-  FakeAuthRepository({this._onLogin, this._onFetchCurrentUser, this._onLogout});
+  FakeAuthRepository({
+    this.onLogin,
+    this.onFetchCurrentUser,
+    this.onLogout,
+    this.onUpdateCurrentUser,
+    this.onChangePassword,
+  });
 
-  Future<LoginResult> Function(String email, String password)? _onLogin;
-  Future<AuthUser> Function()? _onFetchCurrentUser;
-  Future<void> Function()? _onLogout;
+  Future<LoginResult> Function(String email, String password)? onLogin;
+  Future<AuthUser> Function()? onFetchCurrentUser;
+  Future<void> Function()? onLogout;
+  Future<AuthUser> Function({
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String department,
+  })?
+  onUpdateCurrentUser;
+  Future<PasswordChangeResult> Function({
+    required String oldPassword,
+    required String newPassword,
+  })?
+  onChangePassword;
 
   final List<RecordedLoginCall> loginCalls = <RecordedLoginCall>[];
+  final List<
+    ({String firstName, String lastName, String phone, String department})
+  >
+  updateProfileCalls =
+      <
+        ({String firstName, String lastName, String phone, String department})
+      >[];
+  final List<({String oldPassword, String newPassword})> changePasswordCalls =
+      <({String oldPassword, String newPassword})>[];
   int fetchCurrentUserCalls = 0;
   int logoutCalls = 0;
-
-  set onLogin(
-    Future<LoginResult> Function(String email, String password)? handler,
-  ) {
-    _onLogin = handler;
-  }
-
-  set onFetchCurrentUser(Future<AuthUser> Function()? handler) {
-    _onFetchCurrentUser = handler;
-  }
-
-  set onLogout(Future<void> Function()? handler) {
-    _onLogout = handler;
-  }
 
   @override
   Future<LoginResult> login({required String email, required String password}) {
     final normalized = email.trim().toLowerCase();
     loginCalls.add(RecordedLoginCall(email: normalized, password: password));
-    final handler = _onLogin;
+    final handler = onLogin;
     if (handler == null) {
       throw UnimplementedError('FakeAuthRepository.onLogin was not configured');
     }
@@ -72,7 +85,7 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<AuthUser> fetchCurrentUser() {
     fetchCurrentUserCalls += 1;
-    final handler = _onFetchCurrentUser;
+    final handler = onFetchCurrentUser;
     if (handler == null) {
       throw UnimplementedError(
         'FakeAuthRepository.onFetchCurrentUser was not configured',
@@ -82,9 +95,54 @@ class FakeAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<AuthUser> updateCurrentUser({
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String department,
+  }) {
+    updateProfileCalls.add((
+      firstName: firstName,
+      lastName: lastName,
+      phone: phone,
+      department: department,
+    ));
+    final handler = onUpdateCurrentUser;
+    if (handler == null) {
+      throw UnimplementedError(
+        'FakeAuthRepository.onUpdateCurrentUser was not configured',
+      );
+    }
+    return handler(
+      firstName: firstName,
+      lastName: lastName,
+      phone: phone,
+      department: department,
+    );
+  }
+
+  @override
+  Future<PasswordChangeResult> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) {
+    changePasswordCalls.add((
+      oldPassword: oldPassword,
+      newPassword: newPassword,
+    ));
+    final handler = onChangePassword;
+    if (handler == null) {
+      throw UnimplementedError(
+        'FakeAuthRepository.onChangePassword was not configured',
+      );
+    }
+    return handler(oldPassword: oldPassword, newPassword: newPassword);
+  }
+
+  @override
   Future<void> logout() async {
     logoutCalls += 1;
-    final handler = _onLogout;
+    final handler = onLogout;
     if (handler != null) {
       await handler();
     }

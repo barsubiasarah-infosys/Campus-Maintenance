@@ -47,8 +47,8 @@ final connectivityResultsStreamProvider =
         // Advisory only: ignore platform probe errors and assume connected.
         yield const <ConnectivityResult>[ConnectivityResult.wifi];
       }
-      yield* source.onConnectivityChanged;
-    });
+      yield* source.onConnectivityChanged.handleError((Object _) {});
+    }, retry: (_, _) => null);
 
 /// Advisory slim banner shown when connectivity reports `none`.
 ///

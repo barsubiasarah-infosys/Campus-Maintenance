@@ -167,6 +167,34 @@ class SessionController extends Notifier<SessionState> {
     }
   }
 
+  /// Applies an updated [AuthUser] returned by `PATCH /api/v1/auth/me/` while
+  /// keeping the active session open.
+  void updateAuthenticatedUser(AuthUser updatedUser) {
+    if (_disposed || _logoutInFlight) {
+      return;
+    }
+    final current = state;
+    if (current is SessionAuthenticated && current.user.id == updatedUser.id) {
+      state = _stateForUser(updatedUser);
+    }
+  }
+
+  /// Persists the rotated token and `expires_at` returned by
+  /// `POST /api/v1/auth/change-password/` without interrupting the session.
+  Future<void> applyRotatedToken({
+    required String token,
+    required String expiresAt,
+  }) async {
+    if (_disposed || _logoutInFlight) {
+      return;
+    }
+    await _sessionStore.write(token: token, expiresAt: expiresAt);
+    if (_disposed || _logoutInFlight) {
+      return;
+    }
+    _activeSessionToken = token;
+  }
+
   Future<void> _validateStoredSession({required int expectedEpoch}) async {
     if (_validationInFlight ||
         _loginInFlight ||

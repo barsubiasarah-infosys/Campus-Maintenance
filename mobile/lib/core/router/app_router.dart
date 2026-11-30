@@ -10,9 +10,12 @@ import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/role_shells.dart';
 import '../../features/auth/presentation/session_bootstrap_screen.dart';
 import '../../features/auth/presentation/unknown_role_screen.dart';
+import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/requests/presentation/home_screen.dart';
+import '../../features/requests/presentation/new_request_screen.dart';
 import '../../features/requests/presentation/request_detail_screen.dart';
+import '../../features/technician/presentation/technician_jobs_screen.dart';
 
 abstract final class AppRoutes {
   static const String startup = '/startup';
@@ -31,6 +34,18 @@ abstract final class AppRoutes {
   static const String technicianJobs = '/technician/jobs';
   static const String technicianAlerts = '/technician/alerts';
   static const String technicianProfile = '/technician/profile';
+}
+
+bool _isSharedRequestDetailLocation(String location) {
+  if (!location.startsWith('/requests/')) {
+    return false;
+  }
+  if (location == AppRoutes.newRequest ||
+      location.startsWith('${AppRoutes.newRequest}/')) {
+    return false;
+  }
+  final suffix = location.substring('/requests/'.length);
+  return suffix.isNotEmpty && !suffix.contains('/');
 }
 
 /// Pure session- and role-based route guard.
@@ -57,9 +72,10 @@ String? resolveSessionRedirect(SessionState sessionState, String location) {
               location.startsWith('/requests/');
           return isRequesterAllowed ? null : AppRoutes.requesterRequests;
         case UserRole.technician:
-          return location.startsWith('/technician/')
-              ? null
-              : AppRoutes.technicianJobs;
+          final isTechnicianAllowed =
+              location.startsWith('/technician/') ||
+              _isSharedRequestDetailLocation(location);
+          return isTechnicianAllowed ? null : AppRoutes.technicianJobs;
         case UserRole.admin:
           return location == AppRoutes.adminNotice
               ? null
@@ -110,8 +126,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.newRequest,
-        builder: (context, state) =>
-            const RequestStepPlaceholderScreen(title: 'New request'),
+        builder: (context, state) => const NewRequestScreen(),
       ),
       GoRoute(
         path: AppRoutes.requestDetail,
@@ -138,12 +153,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.requesterAlerts,
-                builder: (context, state) => const RoleTabPlaceholderScreen(
-                  title: 'Alerts',
-                  description:
-                      'Updates on your maintenance requests appear here.',
-                  icon: Icons.notifications_rounded,
-                ),
+                builder: (context, state) => const NotificationsScreen(),
               ),
             ],
           ),
@@ -166,12 +176,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.technicianJobs,
-                builder: (context, state) => const RoleTabPlaceholderScreen(
-                  title: 'Assigned Jobs',
-                  description:
-                      'View and update maintenance jobs assigned to you.',
-                  icon: Icons.handyman_rounded,
-                ),
+                builder: (context, state) => const TechnicianJobsScreen(),
               ),
             ],
           ),
@@ -179,12 +184,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.technicianAlerts,
-                builder: (context, state) => const RoleTabPlaceholderScreen(
-                  title: 'Alerts',
-                  description:
-                      'Assignment and priority notifications appear here.',
-                  icon: Icons.notifications_rounded,
-                ),
+                builder: (context, state) => const NotificationsScreen(),
               ),
             ],
           ),

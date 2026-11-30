@@ -15,6 +15,8 @@ class RequestCard extends StatelessWidget {
     required this.status,
     required this.priority,
     required this.createdAt,
+    this.requesterName,
+    this.createdAgoText,
     this.onTap,
   });
 
@@ -27,6 +29,8 @@ class RequestCard extends StatelessWidget {
   final String status;
   final String priority;
   final DateTime createdAt;
+  final String? requesterName;
+  final String? createdAgoText;
   final VoidCallback? onTap;
 
   /// Formats [dateTime] as `d MMM yyyy` in Asia/Manila (`UTC+8`, no DST).
@@ -35,15 +39,38 @@ class RequestCard extends StatelessWidget {
     return _manilaDateFormat.format(manilaWallClock);
   }
 
+  /// Formats how long ago [createdAt] occurred relative to [now].
+  static String formatRelativeAge(DateTime createdAt, {DateTime? now}) {
+    final referenceNow = (now ?? DateTime.now()).toUtc();
+    final diff = referenceNow.difference(createdAt.toUtc());
+    if (diff.isNegative || diff.inMinutes < 1) {
+      return 'Just now';
+    }
+    if (diff.inMinutes < 60) {
+      return '${diff.inMinutes}m ago';
+    }
+    if (diff.inHours < 24) {
+      return '${diff.inHours}h ago';
+    }
+    if (diff.inDays < 30) {
+      return '${diff.inDays}d ago';
+    }
+    return formatManilaDate(createdAt);
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
     final formattedDate = formatManilaDate(createdAt);
+    final trimmedRequester = requesterName?.trim() ?? '';
+    final trimmedAgo = createdAgoText?.trim() ?? '';
+    final timestampLabel = trimmedAgo.isNotEmpty ? trimmedAgo : formattedDate;
     final statusLabel = StatusChip.labelFor(status);
     final priorityLabel = PriorityDot.labelFor(priority);
-    final semanticSummary =
-        '$reference, $title, Status: $statusLabel, Priority: $priorityLabel';
+    final semanticSummary = trimmedRequester.isNotEmpty
+        ? '$reference, $title, Requester: $trimmedRequester, Status: $statusLabel, Priority: $priorityLabel'
+        : '$reference, $title, Status: $statusLabel, Priority: $priorityLabel';
 
     final cardRadius = BorderRadius.circular(AppRadii.card);
 
@@ -117,18 +144,44 @@ class RequestCard extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (trimmedRequester.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: AppSpacing.s4),
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.person_outline_rounded,
+                            size: AppSpacing.s16,
+                            color: tokens.muted,
+                          ),
+                          const SizedBox(width: AppSpacing.s4),
+                          Expanded(
+                            child: Text(
+                              trimmedRequester,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: AppSpacing.s12),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
                         Flexible(child: PriorityDot(priority: priority)),
                         const SizedBox(width: AppSpacing.s8),
-                        Text(
-                          formattedDate,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: tokens.muted,
+                        Flexible(
+                          child: Text(
+                            timestampLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: tokens.muted,
+                            ),
                           ),
                         ),
                       ],

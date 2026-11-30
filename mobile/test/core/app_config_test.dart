@@ -65,5 +65,54 @@ void main() {
         );
       }
     });
+
+    test('validates debug server address input and blocks overrides when debug flag is false', () {
+      expect(
+        AppConfig.validateServerAddressInput(
+          'http://192.168.43.131:8000/api/v1',
+        ),
+        isNull,
+      );
+      expect(
+        AppConfig.validateServerAddressInput(
+          'https://campusfix.example.edu/api/v1',
+        ),
+        isNull,
+      );
+
+      for (final invalid in const <String>[
+        '',
+        '   ',
+        '192.168.43.131:8000/api/v1',
+        'ftp://192.168.43.131:8000/api/v1',
+        'http:///api/v1',
+        'https://',
+        'http://user@192.168.43.131:8000/api/v1',
+        'http://192.168.43.131:8000/api/v1?foo=1',
+        'http://192.168.43.131:8000/api/v1#frag',
+        'http://192.168.43.131:8000/api v1',
+      ]) {
+        expect(
+          AppConfig.validateServerAddressInput(invalid),
+          isNotNull,
+          reason: 'Expected "$invalid" to return a validation error message',
+        );
+      }
+
+      expect(
+        AppConfig.tryParseDebugServerOverride(
+          'http://192.168.43.131:8000/api/v1',
+          debugEnabled: true,
+        )?.toString(),
+        'http://192.168.43.131:8000/api/v1',
+      );
+      expect(
+        AppConfig.tryParseDebugServerOverride(
+          'http://192.168.43.131:8000/api/v1',
+          debugEnabled: false,
+        ),
+        isNull,
+      );
+    });
   });
 }

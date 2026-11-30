@@ -13,9 +13,9 @@ import '../helpers/pump_app.dart';
 void main() {
   setUpAll(configureOfflineTestEnvironment);
 
-  group('FoundationPlaceholderScreen', () {
+  group('CampusFixApp startup shell', () {
     testScreenAtRequiredViewports(
-      'renders CampusFix placeholder without overflow or exceptions',
+      'renders CampusFix startup shell without overflow or exceptions',
       buildApp: () => const ProviderScope(child: CampusFixApp()),
       verify: (tester, viewport) async {
         expect(find.text('CampusFix'), findsNWidgets(2));

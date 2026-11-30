@@ -1,11 +1,14 @@
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_exception.dart';
-import '../../../core/widgets/error_state.dart';
 import '../../auth/application/session_controller.dart';
 import '../../auth/application/session_state.dart';
+import '../../technician/application/technician_jobs_controller.dart';
 import '../data/requests_repository.dart';
 import '../domain/request_models.dart';
+import 'requester_action_errors.dart';
+import 'requests_list_controller.dart';
 
 /// Returns `true` when [error] represents an HTTP `404` or `not_found` response.
 bool isRequestNotFoundError(Object error) {
@@ -13,7 +16,21 @@ bool isRequestNotFoundError(Object error) {
       (error.statusCode == 404 || error.code == 'not_found');
 }
 
-/// Riverpod family [AsyncNotifier] loading and refreshing a single
+/// Result of executing a requester action on [RequestDetailController].
+@immutable
+class RequestActionOutcome {
+  const RequestActionOutcome({
+    required this.succeeded,
+    this.updatedDetail,
+    this.errorMessage,
+  });
+
+  final bool succeeded;
+  final RequestDetail? updatedDetail;
+  final String? errorMessage;
+}
+
+/// Riverpod family [AsyncNotifier] loading, refreshing, and mutating a single
 /// [RequestDetail] by `requestId`.
 class RequestDetailController extends AsyncNotifier<RequestDetail> {
   RequestDetailController(this.requestId);
@@ -46,7 +63,7 @@ class RequestDetailController extends AsyncNotifier<RequestDetail> {
     return detail;
   }
 
-  /// Retries loading from an [ErrorState] by showing the loading skeleton.
+  /// Retries loading from an `ErrorState` by showing the loading skeleton.
   Future<void> retry() async {
     final generation = ++_generation;
     state = const AsyncLoading<RequestDetail>();
@@ -85,13 +102,99 @@ class RequestDetailController extends AsyncNotifier<RequestDetail> {
       if (generation != _generation) return null;
       if (previousData != null && !isRequestNotFoundError(error)) {
         state = AsyncData<RequestDetail>(previousData);
-        if (error is ApiException && error.message.trim().isNotEmpty) {
-          return error.message.trim();
-        }
-        return ErrorState.genericMessage;
+        return mapRequesterActionError(error);
       }
       state = AsyncError<RequestDetail>(error, stackTrace);
       return null;
+    }
+  }
+
+  /// Applies a freshly returned [detail] from an edit or action endpoint and
+  /// invalidates paginated requester and technician lists so list and detail stay in sync.
+  void applyUpdatedDetail(RequestDetail detail) {
+    _generation++;
+    state = AsyncData<RequestDetail>(detail);
+    _invalidateRequestLists();
+  }
+
+  void _invalidateRequestLists() {
+    ref.invalidate(requestsListControllerProvider);
+    ref.invalidate(technicianJobsControllerProvider);
+  }
+
+  /// Acknowledges completion of the request (`POST requests/{id}/acknowledge/`).
+  ///
+  /// Updates both the detail state and the requester list on success, and
+  /// refreshes server state automatically if the server reports a stale
+  /// status/permission error (`invalid_transition`, `permission_denied`, `not_found`).
+  Future<RequestActionOutcome> acknowledge({String? note}) async {
+    final generation = _generation;
+    try {
+      final updated = await ref
+          .read(requestsRepositoryProvider)
+          .acknowledge(id: requestId, note: note);
+      if (generation == _generation) {
+        applyUpdatedDetail(updated);
+      }
+      return RequestActionOutcome(succeeded: true, updatedDetail: updated);
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Starts work on an assigned request (`POST requests/{id}/start/`).
+  Future<RequestActionOutcome> startWork({String? note}) async {
+    final generation = _generation;
+    try {
+      final updated = await ref
+          .read(requestsRepositoryProvider)
+          .startWork(id: requestId, note: note);
+      if (generation == _generation) {
+        applyUpdatedDetail(updated);
+      }
+      return RequestActionOutcome(succeeded: true, updatedDetail: updated);
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Records a technician work log note (`POST requests/{id}/worklogs/`) and
+  /// refreshes the request detail so the new entry appears immediately.
+  Future<RequestActionOutcome> addWorkLog({required String notes}) async {
+    final trimmed = notes.trim();
+    if (trimmed.isEmpty) {
+      return const RequestActionOutcome(
+        succeeded: false,
+        errorMessage: 'Enter your work notes before saving.',
+      );
+    }
+
+    try {
+      await ref
+          .read(requestsRepositoryProvider)
+          .addWorkLog(id: requestId, notes: trimmed);
+      await refresh();
+      return RequestActionOutcome(
+        succeeded: true,
+        updatedDetail: state.asData?.value,
+      );
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
     }
   }
 
@@ -107,4 +210,5 @@ class RequestDetailController extends AsyncNotifier<RequestDetail> {
 final requestDetailControllerProvider = AsyncNotifierProvider.autoDispose
     .family<RequestDetailController, RequestDetail, int>(
       RequestDetailController.new,
+      retry: (_, _) => null,
     );

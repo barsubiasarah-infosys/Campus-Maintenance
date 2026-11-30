@@ -3,20 +3,38 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/network/api_client.dart';
 import '../domain/auth_user.dart';
 
-/// Contract for authentication API operations backed by `/api/v1/auth/`.
+/// Contract for authentication and current-user profile operations backed by
+/// `/api/v1/auth/`.
 abstract interface class AuthRepository {
   Future<LoginResult> login({required String email, required String password});
 
   Future<AuthUser> fetchCurrentUser();
+
+  /// Updates writable current-user profile fields (`PATCH /api/v1/auth/me/`).
+  ///
+  /// `email` and `role` are read-only on the server and are never sent.
+  Future<AuthUser> updateCurrentUser({
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String department,
+  });
+
+  /// Rotates the current user's password and token
+  /// (`POST /api/v1/auth/change-password/`).
+  Future<PasswordChangeResult> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  });
 
   Future<void> logout();
 }
 
 /// Production [AuthRepository] using the shared M2 [ApiClient].
 class ApiAuthRepository implements AuthRepository {
-  const ApiAuthRepository({required this._apiClient});
+  const ApiAuthRepository({required this.apiClient});
 
-  final ApiClient _apiClient;
+  final ApiClient apiClient;
 
   @override
   Future<LoginResult> login({
@@ -24,7 +42,7 @@ class ApiAuthRepository implements AuthRepository {
     required String password,
   }) async {
     final normalizedEmail = email.trim().toLowerCase();
-    final response = await _apiClient.post<Object?>(
+    final response = await apiClient.post<Object?>(
       'auth/login/',
       data: <String, String>{'email': normalizedEmail, 'password': password},
     );
@@ -33,13 +51,47 @@ class ApiAuthRepository implements AuthRepository {
 
   @override
   Future<AuthUser> fetchCurrentUser() async {
-    final response = await _apiClient.get<Object?>('auth/me/');
+    final response = await apiClient.get<Object?>('auth/me/');
     return AuthUser.fromJson(response.data);
   }
 
   @override
+  Future<AuthUser> updateCurrentUser({
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String department,
+  }) async {
+    final response = await apiClient.patch<Object?>(
+      'auth/me/',
+      data: <String, String>{
+        'first_name': firstName.trim(),
+        'last_name': lastName.trim(),
+        'phone': phone.trim(),
+        'department': department.trim(),
+      },
+    );
+    return AuthUser.fromJson(response.data);
+  }
+
+  @override
+  Future<PasswordChangeResult> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    final response = await apiClient.post<Object?>(
+      'auth/change-password/',
+      data: <String, String>{
+        'old_password': oldPassword,
+        'new_password': newPassword,
+      },
+    );
+    return PasswordChangeResult.fromJson(response.data);
+  }
+
+  @override
   Future<void> logout() async {
-    await _apiClient.post<Object?>('auth/logout/');
+    await apiClient.post<Object?>('auth/logout/');
   }
 }
 

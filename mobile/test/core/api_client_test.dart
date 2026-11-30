@@ -6,6 +6,7 @@ import 'package:campusfix/core/network/api_client.dart';
 import 'package:campusfix/core/network/api_exception.dart';
 import 'package:campusfix/core/network/auth_interceptor.dart';
 import 'package:campusfix/core/network/paged_response.dart';
+import 'package:campusfix/features/auth/data/server_address_storage.dart';
 import 'package:campusfix/features/auth/data/session_storage.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -789,5 +790,89 @@ void main() {
         );
       },
     );
+  });
+
+  group('Debug server address override at request time', () {
+    test('uses saved server address at request time, restores default on reset, and ignores stored override in release mode', () async {
+      final sessionStore = SessionStorage.inMemory();
+      await sessionStore.write(
+        token: 'hotspot_token_99',
+        expiresAt: '2099-01-01T00:00:00Z',
+      );
+      final serverStore = ServerAddressStorage.inMemory();
+      final adapter = FakeHttpClientAdapter(
+        (options) async => jsonResponse(<String, Object>{'ok': true}),
+      );
+
+      final debugClient = ApiClient(
+        sessionStore: sessionStore,
+        serverAddressStore: serverStore,
+        baseUrl: 'http://localhost:8000/api/v1',
+        isRelease: false,
+        httpClientAdapter: adapter,
+      );
+      addTearDown(debugClient.close);
+
+      // 1. Default compile-time URL before any override is saved.
+      await debugClient.get<Object?>('requests/');
+      expect(
+        adapter.recordedRequests.last.uri.toString(),
+        'http://localhost:8000/api/v1/requests/',
+      );
+      expect(
+        adapter.recordedRequests.last.headers['Authorization'],
+        'Token hotspot_token_99',
+      );
+
+      // 2. Save hotspot server address -> same ApiClient uses it immediately!
+      await serverStore.writeOverride('http://192.168.43.131:8000/api/v1');
+      await debugClient.get<Object?>('requests/');
+      expect(
+        adapter.recordedRequests.last.uri.toString(),
+        'http://192.168.43.131:8000/api/v1/requests/',
+      );
+      expect(
+        adapter.recordedRequests.last.headers['Authorization'],
+        'Token hotspot_token_99',
+      );
+
+      // Exact login endpoint on the overridden origin must still omit stale Authorization header.
+      await debugClient.post<Object?>(
+        'auth/login/',
+        data: const <String, String>{'email': 'a@b.c', 'password': 'pw'},
+      );
+      expect(
+        adapter.recordedRequests.last.uri.toString(),
+        'http://192.168.43.131:8000/api/v1/auth/login/',
+      );
+      expect(
+        adapter.recordedRequests.last.headers.containsKey('Authorization'),
+        isFalse,
+      );
+
+      // 3. Release client MUST ignore the stored override completely.
+      final releaseClient = ApiClient(
+        sessionStore: sessionStore,
+        serverAddressStore: serverStore,
+        baseUrl: 'https://prod.campusfix.edu/api/v1',
+        isRelease: true,
+        httpClientAdapter: adapter,
+      );
+      addTearDown(releaseClient.close);
+
+      await releaseClient.get<Object?>('requests/');
+      expect(
+        adapter.recordedRequests.last.uri.toString(),
+        'https://prod.campusfix.edu/api/v1/requests/',
+      );
+
+      // 4. Resetting clears storage and restores compile-time default on debugClient.
+      await serverStore.clearOverride();
+      await debugClient.get<Object?>('requests/');
+      expect(
+        adapter.recordedRequests.last.uri.toString(),
+        'http://localhost:8000/api/v1/requests/',
+      );
+    });
   });
 }

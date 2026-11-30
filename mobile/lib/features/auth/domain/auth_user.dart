@@ -176,6 +176,32 @@ class LoginResult {
   final AuthUser user;
 }
 
+/// Typed representation of `TokenResponse` returned by
+/// `POST /api/v1/auth/change-password/` in `docs/api/openapi.yaml`.
+@immutable
+class PasswordChangeResult {
+  const PasswordChangeResult({required this.token, required this.expiresAt});
+
+  factory PasswordChangeResult.fromJson(Object? rawJson) {
+    final map = _requireStringKeyMap(rawJson);
+    final rawToken = map['token'];
+    final rawExpiresAt = map['expires_at'];
+    if (rawToken is! String || rawExpiresAt is! String) {
+      throw _invalidPayloadException();
+    }
+
+    final token = rawToken.trim();
+    final expiresAt = rawExpiresAt.trim();
+    if (token.isEmpty || parseTimezoneAwareIso8601Utc(expiresAt) == null) {
+      throw _invalidPayloadException();
+    }
+    return PasswordChangeResult(token: token, expiresAt: expiresAt);
+  }
+
+  final String token;
+  final String expiresAt;
+}
+
 Map<String, dynamic> _requireStringKeyMap(Object? raw) {
   if (raw is Map<String, dynamic>) {
     return raw;

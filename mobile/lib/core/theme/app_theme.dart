@@ -5,7 +5,7 @@ import 'app_tokens.dart';
 
 abstract final class AppTheme {
   static ThemeData get light {
-    const colorScheme = ColorScheme.light(
+    final colorScheme = ColorScheme.light(
       primary: AppColors.accent,
       onPrimary: AppColors.surface,
       primaryContainer: AppColors.accentSoft,
@@ -19,8 +19,8 @@ abstract final class AppTheme {
       onSurfaceVariant: AppColors.muted,
       error: AppColors.danger,
       onError: AppColors.surface,
-      errorContainer: Color(0xFFFEE2E2),
-      onErrorContainer: Color(0xFF991B1B),
+      errorContainer: AppColors.alertDanger.background,
+      onErrorContainer: AppColors.alertDanger.foreground,
       outline: AppColors.border,
       outlineVariant: AppColors.border,
     );
@@ -110,9 +110,19 @@ abstract final class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: AppColors.background,
       textTheme: interTextTheme,
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          minimumSize: const Size(
+            AppSpacing.minTouchTarget,
+            AppSpacing.minTouchTarget,
+          ),
+          tapTargetSize: MaterialTapTargetSize.padded,
+        ),
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: AppColors.surface,
         foregroundColor: AppColors.text,
