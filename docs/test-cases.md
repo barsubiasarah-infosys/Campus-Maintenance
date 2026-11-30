@@ -1,0 +1,98 @@
+# CampusFix Test Plan and Recorded Verification Results
+
+## How the Results Were Collected
+
+All automated backend tests, mobile tests, and static analysis checks were executed locally without modifications, and their full terminal outputs were saved verbatim in `docs/test-results/`:
+
+- **Backend test suite (`121` tests):**
+  - Command: `.\.venv\Scripts\python.exe manage.py test --settings=config.settings.test 2>&1 | Tee-Object ..\docs\test-results\backend-tests.txt`
+  - Working directory: `D:\capstone-workspace\campus-maintenance\backend`
+  - Saved output: [docs/test-results/backend-tests.txt](test-results/backend-tests.txt) (`Ran 121 tests in 19.943s — OK`)
+- **Mobile automated tests (`255` tests):**
+  - Command: `flutter test --reporter expanded 2>&1 | Tee-Object ..\docs\test-results\mobile-tests.txt`
+  - Working directory: `D:\capstone-workspace\campus-maintenance\mobile`
+  - Saved output: [docs/test-results/mobile-tests.txt](test-results/mobile-tests.txt) (`00:51 +255: All tests passed!`)
+- **Mobile static analyzer:**
+  - Command: `flutter analyze 2>&1 | Tee-Object ..\docs\test-results\mobile-analyze.txt`
+  - Working directory: `D:\capstone-workspace\campus-maintenance\mobile`
+  - Saved output: [docs/test-results/mobile-analyze.txt](test-results/mobile-analyze.txt) (`No issues found! (ran in 5.6s)`)
+
+Every automated suite row below maps directly to a test file and verified case from those saved logs. Manual physical-device and live-host verification rows are marked `pending` until completed on the target Android hardware against the live Render deployment.
+
+---
+
+## 1. Backend Automated Test Matrix (121 Tests)
+
+### Authentication & User Model (`accounts`)
+
+| ID | Module | Scenario | Steps | Expected Result | Automated Test Name | Result | Status |
+|---|---|---|---|---|---|---|---|
+| BE-01 | `accounts/tests/test_api_auth.py` | Case-insensitive API login & token rotation | POST `/api/v1/auth/login/` twice with mixed-case email; call `/auth/me/` | Both logins succeed, second call invalidates first token | `AuthAPITests.test_login_case_insensitive_works_for_all_roles`, `test_login_token_works_on_me_and_second_login_rotates_token` | Ran in 121-test suite (`OK`) | PASS |
+| BE-02 | `accounts/tests/test_api_auth.py` | Generic 401 & token expiry/invalidation | Test bad email, wrong password, inactive user, expired token, password change, deactivation | Identical generic 401 on login failures; `token_expired` after 7d TTL; token deleted on password change/deactivation | `AuthAPITests.test_unknown_email_wrong_password_and_inactive_user_return_identical_401`, `test_token_expiry_returns_401_token_expired`, `test_token_invalidated_on_password_change_and_deactivation` | Ran in 121-test suite (`OK`) | PASS |
+| BE-03 | `accounts/tests/test_api_auth.py` | Self-profile patch, error envelopes, & login throttle | Patch `/auth/me/` with forged `role`/`email`; send 11+ logins; test malformed/missing headers | `role`/`email` ignored; 11th request returns `429 throttled`; standard error envelopes returned | `AuthAPITests.test_patch_me_updates_allowed_fields_and_ignores_email_and_role`, `test_login_throttling_enforces_10_per_minute_per_ip`, `test_error_envelope_*` (4 cases) | Ran in 121-test suite (`OK`) | PASS |
+| BE-04 | `accounts/tests/test_api_auth.py` | Requester public self-registration | POST `/api/v1/auth/register/` valid payload, forged `role=admin`, duplicate mixed-case email, bad passwords, >10/min throttle | `201` creates active `requester` (never staff/admin); rejects duplicates/mismatches (`400`); throttles (`429`); requester-only API access | `AuthAPITests.test_register_creates_active_requester_and_returns_auth_payload`, `test_register_ignores_role_and_staff_flags`, `test_register_rejects_duplicate_email_case_insensitively`, `test_register_validates_passwords_and_required_fields`, `test_register_throttling_enforces_10_per_minute_per_ip`, `test_registered_requester_can_use_requester_endpoints_only` | Ran in 121-test suite (`OK`) | PASS |
+| BE-05 | `accounts/tests/test_models.py` | User normalization, CI uniqueness, & admin sync | Normalize email in `UserManager`; insert colliding case email; toggle `role` between `admin` and `requester` | Email lowercased; DB constraint rejects CI duplicate; `is_staff`/`is_superuser` syncs bidirectionally | `UserModelTests.test_manager_normalizes_and_lowercases_email`, `test_duplicate_email_rejected_case_insensitively`, `test_role_admin_syncs_staff_and_superuser_both_ways` | Ran in 121-test suite (`OK`) | PASS |
+
+### Lookups, Workflow, API Requests & Subresources (`facilities`, `maintenance`)
+
+| ID | Module | Scenario | Steps | Expected Result | Automated Test Name | Result | Status |
+|---|---|---|---|---|---|---|---|
+| BE-06 | `facilities/tests/test_api_lookups.py` | Active lookups & building room filter | GET `/buildings/`, `/categories/`, `/rooms/?building=...` including invalid params | Inactive items excluded; rooms filtered by building; non-positive IDs raise `400 validation_error` | `LookupAPITests.test_buildings_and_categories_return_active_only`, `test_rooms_filter_and_invalid_building_param_handling` | Ran in 121-test suite (`OK`) | PASS |
+| BE-07 | `maintenance/tests/test_services.py` | Workflow transitions, guards, & priority audits | Exercise full happy path, admin close, forbidden backward/skip jumps, wrong actors, missing assign/complete inputs, `set_priority`, `available_actions` | Transitions enforce linear chain and actor roles; `set_priority` logs `StatusHistory`; invalid calls raise `DomainError` | `WorkflowTransitionTests.*` (9 workflow/action tests + `test_seed_demo_creates_25_requests_is_idempotent_and_resets`) | Ran in 121-test suite (`OK`) | PASS |
+| BE-08 | `maintenance/tests/test_services.py` | Append-only history & DB concurrency locks | Attempt `StatusHistory` update/delete; run concurrent `next_reference_no()` and concurrent transitions | `PermissionError` raised on mutation; reference numbers remain unique; second concurrent transition fails cleanly | `WorkflowTransitionTests.test_status_history_is_strictly_append_only`, `ConcurrencyWorkflowTests.test_concurrent_reference_no_generation_yields_unique_numbers`, `test_concurrent_transitions_on_same_request_second_fails_cleanly` | Ran in 121-test suite (`OK`) | PASS |
+| BE-09 | `maintenance/tests/test_api_requests.py` | Request API lifecycle, scoping, queries & schema | Create/PATCH/review/assign/start/complete/acknowledge; test non-requester create (`403`), cross-user ID (`404`), N+1 query ceiling, `/technicians/`, error envelopes, OpenAPI schema cache headers | Full lifecycle succeeds; scoping hides others' tickets (`404`); error envelopes uniform; OpenAPI schema valid | `ServiceRequestAPITests.*` (11 tests), `OpenAPISchemaTests.*` (3 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-10 | `maintenance/tests/test_api_subresources.py` | Attachment image checks & subresource queries | Upload empty/GIF/disguised/oversize/>5 files; upload valid 5 MB PNG/JPEG/WebP; query history, worklogs, attachments with Manila midnight bounds | Invalid images rejected with `file_invalid`; UUID paths generated; Manila date bounds & pagination/query counts pass | `AttachmentUploadEdgeCaseAPITests.*` (4 tests), `SubresourceQueryAPITests.*` (4 tests) | Ran in 121-test suite (`OK`) | PASS |
+
+### Notifications, Reports & Health (`notifications`, `reports`)
+
+| ID | Module | Scenario | Steps | Expected Result | Automated Test Name | Result | Status |
+|---|---|---|---|---|---|---|---|
+| BE-11 | `notifications/tests/test_api_notifications.py` | Notification scoping & read endpoints | Fetch list, unread-count, mark single read, mark all read across users | Users only read/mark their own notifications; badge count updates to 0 | `NotificationAPITests.test_notifications_scoped_and_read_endpoints_work` | Ran in 121-test suite (`OK`) | PASS |
+| BE-12 | `reports/tests/test_api_reports.py` | Reports permissions, turnaround medians & health | Call all 5 `/reports/*` endpoints unauthenticated, non-admin, empty DB, inverted dates, and single/odd/even medians; test `/health/` 200 & 503 DB failure | Unauthenticated -> `401`, non-admin -> `403`, bad dates -> `400`, exact averages/medians, `/health/` -> `200` / `503` | `ReportsAndHealthAPITests.*` (6 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-13 | `reports/tests/test_requests_over_time.py` | Daily series zero-fill & Manila midnight split | Query `get_requests_over_time()` across day boundaries and empty days; pass inverted dates | Missing days zero-filled; UTC timestamps bucketed by `Asia/Manila` date; invalid range rejected | `RequestsOverTimeQueryTests.*` (3 tests) | Ran in 121-test suite (`OK`) | PASS |
+
+### Web Administration Dashboard (`dashboard`)
+
+| ID | Module | Scenario | Steps | Expected Result | Automated Test Name | Result | Status |
+|---|---|---|---|---|---|---|---|
+| BE-14 | `dashboard/tests/test_web_auth.py` | Web admin login, non-admin 403, lockout & safe `next` | Sign in as admin (mixed case/spaces), non-admin, 5 bad attempts -> 6th attempt; test unsafe `?next=//evil` and GET/POST `/logout/` | Admin lands on dashboard; non-admin gets `403` error notice; 5 failures trigger `429` cache lockout; logout rejects GET (`405`) | `WebAuthTests.*` (11 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-15 | `dashboard/tests/test_dashboard.py` | Admin KPI dashboard, Chart.js loading & empty state | Open `/` anonymous, as technician (`403`), on empty DB, with seeded DB, and with inverted dates | Anonymous redirects to `/login/?next=/`; Chart.js loads only on dashboard/reports; KPIs render safely | `DashboardViewTests.*` (7 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-16 | `dashboard/tests/test_requests_list.py` | Web request filtering, pagination & CSV export | Filter by status/priority/building/category/tech; search; order `-priority`; export `?export=csv` with `=`/`+` formulas | 20 rows/page preserving filters; UTF-8 BOM CSV prefixes `'` on formulas; query count constant | `RequestsListViewTests.*` (10 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-17 | `dashboard/tests/test_request_detail.py` | Web request detail & triage POST actions | Open detail; run review, assign, set-priority, close; submit forged/out-of-order POSTs; test GET on action URLs | Allowed action buttons match `available_actions`; each action writes 1 `StatusHistory`; GET returns `405`; forged POST shows friendly error | `RequestDetailAndActionsTests.*` (9 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-18 | `dashboard/tests/test_technicians_reports.py` | Web technicians & reports parity + CSV export | Compare `/technicians/` and `/reports/` against report query functions; export reports CSV; pass invalid dates | Web page numbers match REST report endpoints identically; CSV BOM and formula neutralization verified | `TechniciansAndReportsTests.*` (7 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-19 | `dashboard/tests/test_master_data.py` | Buildings, rooms & categories CRUD/toggle | Create/edit/toggle buildings, rooms, categories; test duplicate code/room-in-building checks & non-admin `403` | Uppercase codes, unique room-per-building enforced; toggle flips `is_active`; no hard delete routes | `MasterDataViewsTests.*` (4 tests) | Ran in 121-test suite (`OK`) | PASS |
+| BE-20 | `dashboard/tests/test_users.py` | Admin user management & self/last-admin guards | Create user, edit role, attempt self-deactivation or demoting last active admin, set temp password, filter users | Self/last-admin protected; setting temp password or deactivating revokes mobile token | `UsersManagementViewsTests.*` (7 tests) | Ran in 121-test suite (`OK`) | PASS |
+
+---
+
+## 2. Mobile Automated Test Matrix (255 Tests)
+
+| ID | Module | Scenario | Steps | Expected Result | Automated Test Suite (`mobile/test/...`) | Result | Status |
+|---|---|---|---|---|---|---|---|
+| MB-01 | `core/api_client_test.dart` | Dio client headers, 401 handling, pagination & origin safety | Test Token injection, cross-origin strip, error envelope mapping, network timeouts, login 401 exclusion, stale 401 isolation, pagination URL validation, debug override | Errors normalized to `ApiException`; external headers/pagination URLs blocked; no stale logout loops | `api_client_test.dart` (14 test cases + debug server cases) | Passed in `255` suite | PASS |
+| MB-02 | `core/app_config_test.dart` | API base URL config & release HTTPS enforcement | Validate dev default `localhost`, http in debug, HTTPS requirement in release, invalid schemes, server address validation | Cleartext blocked in release; invalid schemes rejected | `app_config_test.dart` (6 test cases) | Passed in `255` suite | PASS |
+| MB-03 | `core/session_storage_test.dart` | Secure credential storage & expiry parsing | Parse `Z` and offset timestamps; reject naive/malformed values; test write/read/clear | Malformed/expired timestamps treated as expired without throwing | `session_storage_test.dart` (7 test cases) | Passed in `255` suite | PASS |
+| MB-04 | `core/foundation_screen_test.dart` & `core/widgets/*` | Theme tokens, display badges, inputs & photo picker | Verify token colors/radii; format Manila timestamps; test `EmptyState`, `ErrorState`, `SkeletonList`, `OfflineBanner`, `PrimaryButton`, `AppTextField`, `PhotoPicker` (1600px / Q80, max 5) | Token parity verified; Manila timezone accurate; all shared widgets behave cleanly without overflow | `foundation_screen_test.dart`, `display_and_state_widgets_test.dart`, `input_and_photo_widgets_test.dart` | Passed in `255` suite | PASS |
+| MB-05 | `features/auth/user_model_test.dart` | JSON user/login model parsing | Parse `UserMe` and `LoginResponse`, optional nullable fields, unrecognized role | Missing optional fields default cleanly; unknown role maps to `UserRole.unknown` | `user_model_test.dart` (6 test cases) | Passed in `255` suite | PASS |
+| MB-06 | `features/auth/session_controller_test.dart` | Session bootstrap, login, register, logout & stale 401 races | Boot with missing/expired/valid creds; run login, register, logout, retry after network error, concurrent login/logout races | Single `/auth/me/` check; register & login persist credentials atomically; stale 401s ignored | `session_controller_test.dart` (15 test cases) | Passed in `255` suite | PASS |
+| MB-07 | `features/auth/role_navigation_test.dart` | One-hop GoRouter guard & role shells | Navigate under every `SessionState` and role (`requester`, `technician`, `admin`, `unknown`) | Each state resolves in <=1 hop; `admin` sees `AdminNoticeScreen`; `unknown` hits `UnknownRoleScreen` | `role_navigation_test.dart` (8 test cases) | Passed in `255` suite | PASS |
+| MB-08 | `features/auth/login_and_profile_screen_test.dart` | Login, Signup & Debug Server Address UI | Test empty validation, duplicate login suppression, server error display, debug server override, signup navigation/validation/completion, signout confirm | Inline errors preserve input; debug field hidden in release mode; signup signs in to requester home | `login_and_profile_screen_test.dart` (12 test cases + viewport checks) | Passed in `255` suite | PASS |
+| MB-09 | `features/requests/requests_list_and_home_screen_test.dart` | Requester home list, pagination & status filter chips | Parse paginated list, loadMore deduplication, pull-to-refresh, filter chip transitions, empty/error states, FAB navigation | Deduplicates pages; preserves list on loadMore error; displays distinct empty messages | `requests_list_and_home_screen_test.dart` | Passed in `255` suite | PASS |
+| MB-10 | `features/requests/new_request_screen_test.dart` | New request form, cascading rooms & photo upload retry | Load lookups, change building (resetting room), submit once with photos, simulate partial upload failure and retry failed file | Request created once; only failed photos retried; navigates to detail screen | `new_request_screen_test.dart` | Passed in `255` suite | PASS |
+| MB-11 | `features/requests/request_detail_screen_test.dart` & `requester_actions_test.dart` | Request detail, `available_actions`, edit & acknowledge | Verify Evidence/Before/After galleries & lightbox, timeline formatting, PATCH changed fields only, confirm dialog acknowledge | Action buttons strictly reflect `available_actions`; 404 shows `"Request not found"`; PATCH sends diff only | `request_detail_screen_test.dart`, `requester_actions_test.dart` | Passed in `255` suite | PASS |
+| MB-12 | `features/technician/technician_jobs_and_detail_test.dart` & `technician_actions_test.dart` | Technician jobs tabs, start, work log, photos & complete | Test Assigned/In progress/Done merged stream, Start work, Add note, Before/After uploads with retry, Complete job (`after` photo + notes) | Merged Done stream sorted desc; completion validates notes & `after` photo; preserves typed text on error | `technician_jobs_and_detail_test.dart`, `technician_actions_test.dart` | Passed in `255` suite | PASS |
+| MB-13 | `features/notifications/notifications_and_profile_test.dart` | Alerts badge, lifecycle refresh, profile edit & password change | Test unread badge, `AppLifecycleState.resumed` refresh, mark read/read-all, deep link to request, PATCH `/auth/me/`, password change token rotation | Unread badge updates cleanly; password change rotates stored token without signing out | `notifications_and_profile_test.dart` | Passed in `255` suite | PASS |
+| MB-14 | `features/polish/m12_polish_and_viewports_test.dart` | Release config audit & multi-viewport overflow checks | Audit `pubspec.yaml`, Android `key.properties` signing wiring, non-debug manifests; pump all key screens at `360x640`, `390x844`, `600x960` @ `1.3x` text scale | Zero cleartext in release manifests; zero render/pixel overflows across viewports | `m12_polish_and_viewports_test.dart` | Passed in `255` suite | PASS |
+
+---
+
+## 3. Manual Physical Device & Production Verification Cases
+
+These live acceptance checks must be completed on the physical Android device (signed release APK) against the live Render deployment (`https://campusfix-api-bjjo.onrender.com`) before defense.
+
+| ID | Module | Scenario | Steps | Expected Result | Automated Test Name | Result | Status |
+|---|---|---|---|---|---|---|---|
+| MN-01 | Production Host | Live Render HTTPS health check | Request `GET https://campusfix-api-bjjo.onrender.com/health/` | Returns HTTP `200` `{"status": "ok", "database": "ok"}` | Manual (`Invoke-RestMethod`) | `{"status": "ok", "database": "ok"}` verified | PASS |
+| MN-02 | Database Seeding | Seed Render PostgreSQL database | Run `migrate`, `createcachetable`, and `seed_demo --force` against external Render DB URL | 6 users, 7 categories, 4 buildings, 16 rooms, 25 requests seeded | Manual (User PowerShell session) | pending | pending |
+| MN-03 | Release APK | Build & install signed arm64 release APK | Generate `D:\keys\campusfix.jks`, run `flutter build apk --release --target-platform android-arm64 --dart-define=API_BASE_URL=https://campusfix-api-bjjo.onrender.com/api/v1`, install on Realme RMX2020 | Signed APK installs cleanly and boots to mobile login over HTTPS | Manual + `flutter build apk` | pending | pending |
+| MN-04 | End-to-End Mobile + Web + B2 Photos | Full walkthrough on physical phone & web dashboard | Register requester (or sign in as `requester1`), submit request with 2 camera/gallery photos, triage/assign on web, start/note/before+after photos/complete as `tech1`, verify alerts & acknowledge as requester | All uploaded photos render from Backblaze B2 across Android and web; timeline & dashboard KPIs update accurately | Manual walkthrough | pending | pending |

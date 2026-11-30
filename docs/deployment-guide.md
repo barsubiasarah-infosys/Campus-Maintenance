@@ -39,8 +39,8 @@ Configure these variables on the Render Web Service (most are pre-declared in [r
 | `AWS_STORAGE_BUCKET_NAME` | `campusfix-media` | Yes (`s3`) | Object storage bucket name |
 | `AWS_ACCESS_KEY_ID` | Bucket API key ID | Yes (`s3`) | S3-compatible access key with read/write object permissions |
 | `AWS_SECRET_ACCESS_KEY` | Bucket API secret key | Yes (`s3`) | S3-compatible secret access key |
-| `AWS_S3_REGION_NAME` | `auto` (R2) or `ap-southeast-1` (AWS) | Bucket-dependent | Region passed to `boto3` (`auto` for Cloudflare R2) |
-| `AWS_S3_ENDPOINT_URL` | `https://<account-id>.r2.cloudflarestorage.com` | Non-AWS S3 | Custom S3 API endpoint (required for Cloudflare R2, DigitalOcean Spaces, MinIO; leave blank for AWS S3) |
+| `AWS_S3_REGION_NAME` | `auto` (R2) or `us-west-004` (B2) / `ap-southeast-1` (AWS) | Bucket-dependent | Region passed to `boto3` (`auto` for Cloudflare R2; bucket region such as `us-west-004` for Backblaze B2) |
+| `AWS_S3_ENDPOINT_URL` | `https://s3.<region>.backblazeb2.com` or `https://<account-id>.r2.cloudflarestorage.com` | Non-AWS S3 | Custom S3 API endpoint (required for Backblaze B2, Cloudflare R2, DigitalOcean Spaces, MinIO; leave blank for AWS S3) |
 | `AWS_S3_CUSTOM_DOMAIN` | `pub-<hash>.r2.dev` or CDN hostname | Conditional | Overrides generated public file URLs (no `https://`); essential for Cloudflare R2 when using `AWS_QUERYSTRING_AUTH=False` |
 | `AWS_QUERYSTRING_AUTH` | `False` or `True` | Yes | Controls whether attachment URLs are unsigned public URLs or time-limited presigned URLs (see Section 3) |
 | `DEMO_PASSWORD` | Strong 12+ character password | Seed only | Password assigned to demo accounts created by `manage.py seed_demo` |
