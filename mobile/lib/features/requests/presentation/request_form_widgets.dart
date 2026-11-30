@@ -387,6 +387,7 @@ class TokenDropdownField<T> extends StatelessWidget {
     return InputDecorator(
       decoration: InputDecoration(
         labelText: label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         errorText: errorText,
         errorMaxLines: 2,
         filled: true,
@@ -421,6 +422,14 @@ class TokenDropdownField<T> extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: textTheme.bodyLarge?.copyWith(color: tokens.muted),
           ),
+          disabledHint: !hasSelection
+              ? Text(
+                  hint,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodyLarge?.copyWith(color: tokens.muted),
+                )
+              : null,
           items: items,
           onChanged: enabled && items.isNotEmpty ? onChanged : null,
         ),

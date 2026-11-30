@@ -324,9 +324,18 @@ void main() {
         // Release signing reads gitignored android/key.properties and no keystore exists in repo.
         final gradleKts = File('android/app/build.gradle.kts')
             .readAsStringSync();
+        final mobileGitignore = File('.gitignore').readAsStringSync();
         expect(gradleKts, contains('rootProject.file("key.properties")'));
         expect(gradleKts, contains('create("release")'));
-        expect(File('android/key.properties').existsSync(), isFalse);
+        expect(mobileGitignore, contains('android/key.properties'));
+        expect(mobileGitignore, contains('*.jks'));
+        final keystoreFiles = Directory('.')
+            .listSync(recursive: true, followLinks: false)
+            .whereType<File>()
+            .where(
+              (f) => f.path.endsWith('.jks') || f.path.endsWith('.keystore'),
+            );
+        expect(keystoreFiles, isEmpty);
 
         // Launcher adaptive icon and accent splash resources exist.
         expect(

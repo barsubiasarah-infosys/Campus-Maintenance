@@ -720,6 +720,119 @@ void main() {
       },
     );
 
+    testWidgets(
+      'dropdown labels always float above hints without overlapping and truncate long values cleanly',
+      (tester) async {
+        final longLookups = _FakeLookupsRepository(
+          onCategories: () async => const <Category>[
+            Category(
+              id: 1,
+              name: 'Very Long Electrical and Auxiliary Power Distribution Maintenance',
+            ),
+          ],
+          onRooms: (buildingId) async => const <Room>[
+            Room(
+              id: 5,
+              building: 2,
+              buildingName: 'Science',
+              buildingCode: 'SCI',
+              name: 'Room 102 - Analytical Instrumentation and Chemical Prep Laboratory',
+              floor: '1F',
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _buildIsolatedNewRequestApp(
+            lookupsRepository: longLookups,
+            requestsRepository: _FakeCreateRequestsRepository(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final dropdownDecorators = tester.widgetList<InputDecorator>(
+          find.ancestor(
+            of: find.byWidgetPredicate((widget) => widget is DropdownButton),
+            matching: find.byType(InputDecorator),
+          ),
+        );
+        expect(dropdownDecorators.length, 4);
+        for (final decorator in dropdownDecorators) {
+          expect(
+            decorator.decoration.floatingLabelBehavior,
+            FloatingLabelBehavior.always,
+          );
+        }
+
+        final dropdowns = tester
+            .widgetList<DropdownButton<dynamic>>(
+              find.byWidgetPredicate((widget) => widget is DropdownButton),
+            )
+            .toList();
+        expect(dropdowns.length, 4);
+        for (final dropdown in dropdowns) {
+          expect(dropdown.isExpanded, isTrue);
+        }
+
+        // Verify label and hint rects do not overlap when value is null or disabled.
+        for (final (String label, String hint) in const <(String, String)>[
+          ('Category', 'Select a category'),
+          ('Building', 'Select a building'),
+          ('Room (optional)', 'Select a building first'),
+        ]) {
+          final labelRect = tester.getRect(find.text(label));
+          final hintRect = tester.getRect(find.text(hint));
+          expect(
+            labelRect.overlaps(hintRect),
+            isFalse,
+            reason: '$label overlapped $hint ($labelRect vs $hintRect)',
+          );
+          expect(labelRect.top, lessThan(hintRect.top));
+        }
+
+        // Select long category -> truncates cleanly without overflow.
+        await tester.tap(
+          find.byKey(const Key('new_request_category_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find
+              .text(
+                'Very Long Electrical and Auxiliary Power Distribution Maintenance',
+              )
+              .last,
+        );
+        await tester.pumpAndSettle();
+
+        // Select a building -> Room dropdown enables smoothly with default null option.
+        await tester.tap(
+          find.byKey(const Key('new_request_building_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Science (SCI)').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Select a building first'), findsNothing);
+        expect(
+          find.text('General building area (no specific room)'),
+          findsOneWidget,
+        );
+
+        // Select long room -> renders cleanly without overflow.
+        await tester.tap(find.byKey(const Key('new_request_room_dropdown')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find
+              .text(
+                'Room 102 - Analytical Instrumentation and Chemical Prep Laboratory (1F)',
+              )
+              .last,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testScreenAtRequiredViewports(
       'NewRequestScreen form renders without overflow',
       buildApp: () => _buildIsolatedNewRequestApp(
