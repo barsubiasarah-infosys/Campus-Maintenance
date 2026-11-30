@@ -294,3 +294,155 @@ class NotificationTriggerTest(TestCase):
             user=self.admin, is_read=False
         ).count()
         self.assertEqual(after_ack, after_complete + 1)
+
+
+class WebNotificationDropdownEndpointsTest(TestCase):
+    """Session-authenticated web notification list and mark-read endpoints."""
+
+    def setUp(self):
+        from facilities.models import Building, Category, Room
+
+        self.admin = User.objects.create_user(
+            email="admin-dd@test.example",
+            password="TestPass#2026!",
+            first_name="Admin",
+            last_name="Dd",
+            role=User.Role.ADMIN,
+            is_active=True,
+        )
+        self.other_admin = User.objects.create_user(
+            email="admin-other@test.example",
+            password="TestPass#2026!",
+            first_name="Other",
+            last_name="Admin",
+            role=User.Role.ADMIN,
+            is_active=True,
+        )
+        self.requester = User.objects.create_user(
+            email="req-dd@test.example",
+            password="TestPass#2026!",
+            first_name="Req",
+            last_name="Dd",
+            role=User.Role.REQUESTER,
+            is_active=True,
+        )
+        building = Building.objects.create(name="Dropdown Building", is_active=True)
+        room = Room.objects.create(building=building, name="Room 202", is_active=True)
+        category, _ = Category.objects.get_or_create(
+            name="Plumbing", defaults={"is_active": True}
+        )
+        self.service_request = create_request(
+            requester=self.requester,
+            category=category,
+            building=building,
+            room=room,
+            title="Pipe leak",
+            description="Pipe leaking under sink.",
+        )
+        # Clear auto-created notifications so counts are deterministic per test.
+        Notification.objects.all().delete()
+
+        self.list_url = reverse("dashboard:notifications-list")
+        self.read_all_url = reverse("dashboard:notifications-read-all")
+
+    def test_list_endpoint_rejects_unauthenticated_and_non_admin(self):
+        """Anonymous requests redirect to login; non-admins receive 403."""
+        anon_res = self.client.get(self.list_url)
+        self.assertEqual(anon_res.status_code, 302)
+
+        self.client.login(email="req-dd@test.example", password="TestPass#2026!")
+        req_res = self.client.get(self.list_url)
+        self.assertEqual(req_res.status_code, 403)
+
+    def test_list_endpoint_returns_latest_10_for_logged_in_user_only(self):
+        """Returns up to 10 newest notifications belonging to the logged-in admin."""
+        for i in range(12):
+            Notification.objects.create(
+                user=self.admin,
+                request=self.service_request,
+                title=f"Admin notif {i}",
+                message=f"Body {i}",
+                is_read=(i < 2),
+            )
+        Notification.objects.create(
+            user=self.other_admin,
+            request=self.service_request,
+            title="Other admin notif",
+            message="Should not leak",
+            is_read=False,
+        )
+
+        self.client.login(email="admin-dd@test.example", password="TestPass#2026!")
+        res = self.client.get(self.list_url)
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["unread_count"], 10)
+        self.assertEqual(len(data["notifications"]), 10)
+        self.assertEqual(data["notifications"][0]["title"], "Admin notif 11")
+        self.assertEqual(
+            data["notifications"][0]["reference_no"], self.service_request.reference_no
+        )
+        self.assertEqual(
+            data["notifications"][0]["request_url"],
+            reverse("dashboard:request-detail", args=[self.service_request.pk]),
+        )
+        titles = [n["title"] for n in data["notifications"]]
+        self.assertNotIn("Other admin notif", titles)
+
+    def test_mark_single_read_and_mark_all_read(self):
+        """Marking one or all notifications read updates only the logged-in user."""
+        n1 = Notification.objects.create(
+            user=self.admin,
+            request=self.service_request,
+            title="First",
+            message="m1",
+            is_read=False,
+        )
+        n2 = Notification.objects.create(
+            user=self.admin,
+            request=self.service_request,
+            title="Second",
+            message="m2",
+            is_read=False,
+        )
+        other_n = Notification.objects.create(
+            user=self.other_admin,
+            title="Other",
+            message="m3",
+            is_read=False,
+        )
+
+        mark_one_url = reverse("dashboard:notifications-mark-read", args=[n1.pk])
+        self.assertEqual(self.client.post(mark_one_url).status_code, 302)
+        self.assertEqual(self.client.post(self.read_all_url).status_code, 302)
+
+        self.client.login(email="admin-dd@test.example", password="TestPass#2026!")
+
+        # Cannot mark another user's notification read.
+        other_url = reverse("dashboard:notifications-mark-read", args=[other_n.pk])
+        self.assertEqual(self.client.post(other_url).status_code, 404)
+
+        res1 = self.client.post(mark_one_url)
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(res1.json()["unread_count"], 1)
+        n1.refresh_from_db()
+        self.assertTrue(n1.is_read)
+
+        res_all = self.client.post(self.read_all_url)
+        self.assertEqual(res_all.status_code, 200)
+        self.assertEqual(res_all.json()["unread_count"], 0)
+        n2.refresh_from_db()
+        other_n.refresh_from_db()
+        self.assertTrue(n2.is_read)
+        self.assertFalse(other_n.is_read)
+
+    def test_dropdown_markup_rendered_in_base_template(self):
+        """Top bar renders bell dropdown container, mark-all button, and empty-state text."""
+        self.client.login(email="admin-dd@test.example", password="TestPass#2026!")
+        res = self.client.get(reverse("dashboard:home"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'id="notif-dropdown"')
+        self.assertContains(res, 'id="notif-list"')
+        self.assertContains(res, 'id="notif-mark-all-btn"')
+        self.assertContains(res, "Mark all as read")
+        self.assertContains(res, "No notifications")

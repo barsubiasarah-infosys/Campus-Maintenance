@@ -27,6 +27,9 @@ from dashboard.views import (
     UserToggleActiveView,
     WebLoginView,
     WebLogoutView,
+    WebNotificationListView,
+    WebNotificationMarkReadView,
+    WebNotificationReadAllView,
     WebNotificationUnreadCountView,
 )
 
@@ -120,8 +123,23 @@ urlpatterns = [
         name="user-password",
     ),
     path(
+        "notifications/",
+        WebNotificationListView.as_view(),
+        name="notifications-list",
+    ),
+    path(
         "notifications/unread-count/",
         WebNotificationUnreadCountView.as_view(),
         name="notifications-unread-count",
+    ),
+    path(
+        "notifications/read-all/",
+        WebNotificationReadAllView.as_view(),
+        name="notifications-read-all",
+    ),
+    path(
+        "notifications/<int:pk>/read/",
+        WebNotificationMarkReadView.as_view(),
+        name="notifications-mark-read",
     ),
 ]

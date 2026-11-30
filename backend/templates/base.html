@@ -144,20 +144,47 @@
 
       <div class="flex items-center gap-3 shrink-0">
         {% block topbar_actions %}{% endblock %}
-        <button
-          id="notif-bell-btn"
-          type="button"
-          aria-label="Notifications"
-          title="Notifications"
-          class="relative inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface text-muted hover:text-ink hover:bg-bg transition-colors duration-150"
-        >
-          <i data-lucide="bell" class="h-4 w-4" aria-hidden="true"></i>
-          <span
-            id="notif-badge"
-            class="absolute -top-1.5 -right-1.5 {% if unread_notifications_count %}inline-flex{% else %}hidden{% endif %} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold leading-none pointer-events-none"
-            aria-live="polite"
-          >{% if unread_notifications_count > 99 %}99+{% else %}{{ unread_notifications_count|default:0 }}{% endif %}</span>
-        </button>
+        <div id="notif-container" class="relative" data-unread-count="{{ unread_notifications_count|default:0 }}">
+          <button
+            id="notif-bell-btn"
+            type="button"
+            aria-label="Notifications"
+            title="Notifications"
+            aria-expanded="false"
+            aria-haspopup="true"
+            aria-controls="notif-dropdown"
+            class="relative inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface text-muted hover:text-ink hover:bg-bg transition-colors duration-150"
+          >
+            <i data-lucide="bell" class="h-4 w-4" aria-hidden="true"></i>
+            <span
+              id="notif-badge"
+              class="absolute -top-1.5 -right-1.5 {% if unread_notifications_count %}inline-flex{% else %}hidden{% endif %} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold leading-none pointer-events-none"
+              aria-live="polite"
+            >{% if unread_notifications_count > 99 %}99+{% else %}{{ unread_notifications_count|default:0 }}{% endif %}</span>
+          </button>
+
+          <div
+            id="notif-dropdown"
+            role="region"
+            aria-label="Notifications"
+            class="hidden absolute right-0 mt-2 w-[min(24rem,calc(100vw-2rem))] rounded-card border border-border bg-surface shadow-lg z-50 overflow-hidden"
+          >
+            <div class="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold text-ink">Notifications</h2>
+              <button
+                id="notif-mark-all-btn"
+                type="button"
+                class="text-xs font-medium text-accent hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-default"
+                {% if not unread_notifications_count %}disabled{% endif %}
+              >
+                Mark all as read
+              </button>
+            </div>
+            <div id="notif-list" class="max-h-96 overflow-y-auto divide-y divide-border">
+              <p class="px-4 py-6 text-center text-sm text-muted">Loading notifications...</p>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -171,35 +198,265 @@
 <script>
 (function () {
   var POLL_MS = 10000;
-  var ENDPOINT = "{% url 'dashboard:notifications-unread-count' %}";
+  var COUNT_ENDPOINT = "{% url 'dashboard:notifications-unread-count' %}";
+  var LIST_ENDPOINT = "{% url 'dashboard:notifications-list' %}";
+  var READ_ALL_ENDPOINT = "{% url 'dashboard:notifications-read-all' %}";
   var timer = null;
+  var isOpen = false;
+  var container = document.getElementById("notif-container");
+  var currentUnread = Number(container && container.getAttribute("data-unread-count")) || 0;
+  var bellBtn = document.getElementById("notif-bell-btn");
+  var dropdown = document.getElementById("notif-dropdown");
+  var listEl = document.getElementById("notif-list");
+  var markAllBtn = document.getElementById("notif-mark-all-btn");
+
+  function getCsrfToken() {
+    var input = document.querySelector("input[name='csrfmiddlewaretoken']");
+    if (input && input.value) return input.value;
+    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
 
   function updateBadge(n) {
     var badge = document.getElementById("notif-badge");
-    if (!badge) return;
-    var count = Number(n) || 0;
-    badge.textContent = count > 99 ? "99+" : String(count);
-    if (count > 0) {
-      badge.classList.remove("hidden");
-      badge.classList.add("inline-flex");
-    } else {
-      badge.classList.remove("inline-flex");
-      badge.classList.add("hidden");
+    var count = Math.max(0, Number(n) || 0);
+    currentUnread = count;
+    if (badge) {
+      badge.textContent = count > 99 ? "99+" : String(count);
+      if (count > 0) {
+        badge.classList.remove("hidden");
+        badge.classList.add("inline-flex");
+      } else {
+        badge.classList.remove("inline-flex");
+        badge.classList.add("hidden");
+      }
+    }
+    if (markAllBtn) {
+      markAllBtn.disabled = count === 0;
     }
   }
 
-  function fetchCount() {
-    fetch(ENDPOINT, {
+  function fetchJson(url, options) {
+    return fetch(url, options).then(function (r) {
+      var contentType = (r.headers.get("content-type") || "").toLowerCase();
+      if (!r.ok || contentType.indexOf("application/json") === -1) {
+        return null;
+      }
+      return r.json();
+    });
+  }
+
+  function renderEmptyState(text) {
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    var p = document.createElement("p");
+    p.className = "px-4 py-8 text-center text-sm text-muted";
+    p.textContent = text;
+    listEl.appendChild(p);
+  }
+
+  function renderNotifications(items) {
+    if (!listEl) return;
+    if (!items || !items.length) {
+      renderEmptyState("No notifications");
+      return;
+    }
+    listEl.innerHTML = "";
+    items.forEach(function (item) {
+      var row = document.createElement(item.request_url ? "a" : "button");
+      if (item.request_url && item.request_url.charAt(0) === "/") {
+        row.setAttribute("href", item.request_url);
+      } else {
+        row.setAttribute("type", "button");
+      }
+      row.className =
+        "block w-full text-left px-4 py-3 transition-colors duration-150 hover:bg-bg " +
+        (item.is_read ? "bg-surface" : "bg-accent-soft/40");
+
+      var top = document.createElement("div");
+      top.className = "flex items-start justify-between gap-2";
+
+      var titleWrap = document.createElement("div");
+      titleWrap.className = "flex items-center gap-2 min-w-0";
+
+      var dot = document.createElement("span");
+      dot.className = item.is_read
+        ? "hidden"
+        : "inline-block h-2 w-2 rounded-full bg-accent shrink-0";
+      titleWrap.appendChild(dot);
+
+      var title = document.createElement("span");
+      title.className =
+        "text-sm truncate " +
+        (item.is_read ? "font-normal text-ink" : "font-semibold text-ink");
+      title.textContent = item.title || "";
+      titleWrap.appendChild(title);
+
+      var timeEl = document.createElement("span");
+      timeEl.className = "text-[11px] text-muted shrink-0 whitespace-nowrap";
+      timeEl.textContent = item.time_display || "";
+
+      top.appendChild(titleWrap);
+      top.appendChild(timeEl);
+      row.appendChild(top);
+
+      if (item.message) {
+        var msg = document.createElement("p");
+        msg.className = "mt-1 text-xs text-muted line-clamp-2";
+        msg.textContent = item.message;
+        row.appendChild(msg);
+      }
+
+      if (item.reference_no) {
+        var refBadge = document.createElement("span");
+        refBadge.className =
+          "mt-1.5 inline-flex items-center px-2 py-0.5 rounded-pill border border-border bg-bg text-[11px] font-medium text-muted";
+        refBadge.textContent = item.reference_no;
+        row.appendChild(refBadge);
+      }
+
+      row.addEventListener("click", function (event) {
+        var targetUrl =
+          item.request_url && item.request_url.charAt(0) === "/"
+            ? item.request_url
+            : null;
+        if (item.is_read) {
+          if (targetUrl) closeDropdown(false);
+          return;
+        }
+        event.preventDefault();
+        fetchJson(item.mark_read_url, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "X-CSRFToken": getCsrfToken(),
+            "X-Requested-With": "XMLHttpRequest"
+          }
+        })
+          .then(function (data) {
+            item.is_read = true;
+            if (data && typeof data.unread_count === "number") {
+              updateBadge(data.unread_count);
+            } else {
+              updateBadge(Math.max(0, currentUnread - 1));
+            }
+            row.classList.remove("bg-accent-soft/40");
+            row.classList.add("bg-surface");
+            dot.className = "hidden";
+            title.classList.remove("font-semibold");
+            title.classList.add("font-normal");
+          })
+          .catch(function () {})
+          .finally(function () {
+            if (targetUrl) {
+              window.location.assign(targetUrl);
+            }
+          });
+      });
+
+      listEl.appendChild(row);
+    });
+  }
+
+  function loadNotifications() {
+    if (!listEl) return;
+    if (!listEl.children.length) {
+      renderEmptyState("Loading notifications...");
+    }
+    fetchJson(LIST_ENDPOINT, {
       credentials: "same-origin",
       headers: { "X-Requested-With": "XMLHttpRequest" }
     })
-      .then(function (r) {
-        if (!r.ok) return null;
-        return r.json();
+      .then(function (data) {
+        if (!data) {
+          renderEmptyState("Unable to load notifications.");
+          return;
+        }
+        if (typeof data.unread_count === "number") {
+          updateBadge(data.unread_count);
+        }
+        renderNotifications(data.notifications || []);
       })
+      .catch(function () {
+        renderEmptyState("Unable to load notifications.");
+      });
+  }
+
+  function openDropdown() {
+    if (!dropdown || !bellBtn || isOpen) return;
+    isOpen = true;
+    dropdown.classList.remove("hidden");
+    bellBtn.setAttribute("aria-expanded", "true");
+    loadNotifications();
+  }
+
+  function closeDropdown(restoreFocus) {
+    if (!dropdown || !bellBtn || !isOpen) return;
+    isOpen = false;
+    dropdown.classList.add("hidden");
+    bellBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      bellBtn.focus();
+    }
+  }
+
+  if (bellBtn) {
+    bellBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (isOpen) {
+        closeDropdown(false);
+      } else {
+        openDropdown();
+      }
+    });
+  }
+
+  if (markAllBtn) {
+    markAllBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (markAllBtn.disabled) return;
+      markAllBtn.disabled = true;
+      fetchJson(READ_ALL_ENDPOINT, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "X-CSRFToken": getCsrfToken(),
+          "X-Requested-With": "XMLHttpRequest"
+        }
+      })
+        .then(function (data) {
+          updateBadge(data && typeof data.unread_count === "number" ? data.unread_count : 0);
+          loadNotifications();
+        })
+        .catch(function () {
+          updateBadge(currentUnread);
+        });
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    if (isOpen && container && !container.contains(event.target)) {
+      closeDropdown(false);
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && isOpen) {
+      closeDropdown(true);
+    }
+  });
+
+  function fetchCount() {
+    fetchJson(COUNT_ENDPOINT, {
+      credentials: "same-origin",
+      headers: { "X-Requested-With": "XMLHttpRequest" }
+    })
       .then(function (data) {
         if (data && typeof data.unread_count === "number") {
           updateBadge(data.unread_count);
+          if (isOpen) {
+            loadNotifications();
+          }
         }
       })
       .catch(function () {});

@@ -1371,6 +1371,20 @@ class UserSetPasswordView(AdminRequiredMixin, View):
         )
 
 
+def _format_notification_time(dt, now):
+    """Format a compact relative or short-date timestamp for the web dropdown."""
+    diff_seconds = max(0, int((now - dt).total_seconds()))
+    if diff_seconds < 60:
+        return "Just now"
+    if diff_seconds < 3600:
+        return f"{diff_seconds // 60}m ago"
+    if diff_seconds < 86400:
+        return f"{diff_seconds // 3600}h ago"
+    if diff_seconds < 604800:
+        return f"{diff_seconds // 86400}d ago"
+    return timezone.localtime(dt, MANILA_TZ).strftime("%b %d")
+
+
 class WebNotificationUnreadCountView(AdminRequiredMixin, View):
     """Return the current admin's unread notification count as JSON."""
 
@@ -1379,6 +1393,68 @@ class WebNotificationUnreadCountView(AdminRequiredMixin, View):
             user=request.user, is_read=False
         ).count()
         return JsonResponse({"unread_count": count})
+
+
+class WebNotificationListView(AdminRequiredMixin, View):
+    """Return the current admin's 10 most recent notifications and unread count."""
+
+    def get(self, request):
+        now = timezone.now()
+        notifications = (
+            Notification.objects.filter(user=request.user)
+            .select_related("request")
+            .order_by("-created_at", "-id")[:10]
+        )
+        unread_count = Notification.objects.filter(
+            user=request.user, is_read=False
+        ).count()
+        items = [
+            {
+                "id": notif.id,
+                "title": notif.title,
+                "message": notif.message,
+                "reference_no": notif.request.reference_no if notif.request else None,
+                "request_url": (
+                    reverse("dashboard:request-detail", args=[notif.request_id])
+                    if notif.request_id
+                    else None
+                ),
+                "mark_read_url": reverse(
+                    "dashboard:notifications-mark-read", args=[notif.id]
+                ),
+                "is_read": notif.is_read,
+                "created_at": notif.created_at.isoformat(),
+                "time_display": _format_notification_time(notif.created_at, now),
+            }
+            for notif in notifications
+        ]
+        return JsonResponse({"unread_count": unread_count, "notifications": items})
+
+
+class WebNotificationMarkReadView(AdminRequiredMixin, View):
+    """Mark a single notification owned by the current admin as read."""
+
+    def post(self, request, pk):
+        notif = get_object_or_404(Notification, pk=pk, user=request.user)
+        if not notif.is_read:
+            notif.is_read = True
+            notif.save(update_fields=["is_read"])
+        unread_count = Notification.objects.filter(
+            user=request.user, is_read=False
+        ).count()
+        return JsonResponse(
+            {"id": notif.id, "is_read": True, "unread_count": unread_count}
+        )
+
+
+class WebNotificationReadAllView(AdminRequiredMixin, View):
+    """Mark all unread notifications for the current admin as read."""
+
+    def post(self, request):
+        Notification.objects.filter(user=request.user, is_read=False).update(
+            is_read=True
+        )
+        return JsonResponse({"unread_count": 0})
 
 
 class ComingSoonView(AdminRequiredMixin, TemplateView):
