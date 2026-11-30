@@ -339,6 +339,7 @@ def transition_request(
             req.completed_at = now
             req.status = ServiceRequest.Status.COMPLETED
             history_note = clean_note or completion_notes
+            tech_label = actor.get_full_name().strip() or actor.email
             notifications_to_send = [
                 (
                     req.requester,
@@ -349,6 +350,14 @@ def transition_request(
                     ),
                 )
             ]
+            for admin_user in User.objects.filter(role=User.Role.ADMIN, is_active=True):
+                notifications_to_send.append(
+                    (
+                        admin_user,
+                        f"Request {req.reference_no} completed",
+                        f"Technician {tech_label} marked request {req.reference_no} ({req.title}) as completed.",
+                    )
+                )
 
         elif to_status == ServiceRequest.Status.CLOSED:
             is_owning_requester = (
@@ -374,6 +383,16 @@ def transition_request(
                     f"Your request {req.reference_no} ({req.title}) is now closed.",
                 )
             ]
+            if is_owning_requester:
+                requester_label = actor.get_full_name().strip() or actor.email
+                for admin_user in User.objects.filter(role=User.Role.ADMIN, is_active=True):
+                    notifications_to_send.append(
+                        (
+                            admin_user,
+                            f"Request {req.reference_no} acknowledged",
+                            f"Requester {requester_label} acknowledged completion of request {req.reference_no} ({req.title}).",
+                        )
+                    )
 
         req.save()
         if at is not None:

@@ -145,12 +145,18 @@
       <div class="flex items-center gap-3 shrink-0">
         {% block topbar_actions %}{% endblock %}
         <button
+          id="notif-bell-btn"
           type="button"
           aria-label="Notifications"
           title="Notifications"
-          class="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface text-muted hover:text-ink hover:bg-bg transition-colors duration-150"
+          class="relative inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface text-muted hover:text-ink hover:bg-bg transition-colors duration-150"
         >
           <i data-lucide="bell" class="h-4 w-4" aria-hidden="true"></i>
+          <span
+            id="notif-badge"
+            class="absolute -top-1.5 -right-1.5 {% if unread_notifications_count %}inline-flex{% else %}hidden{% endif %} items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold leading-none pointer-events-none"
+            aria-live="polite"
+          >{% if unread_notifications_count > 99 %}99+{% else %}{{ unread_notifications_count|default:0 }}{% endif %}</span>
         </button>
       </div>
     </header>
@@ -161,4 +167,60 @@
     </main>
   </div>
 </div>
+{% if request.user.is_authenticated and request.user.role == "admin" %}
+<script>
+(function () {
+  var POLL_MS = 10000;
+  var ENDPOINT = "{% url 'dashboard:notifications-unread-count' %}";
+  var timer = null;
+
+  function updateBadge(n) {
+    var badge = document.getElementById("notif-badge");
+    if (!badge) return;
+    var count = Number(n) || 0;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    if (count > 0) {
+      badge.classList.remove("hidden");
+      badge.classList.add("inline-flex");
+    } else {
+      badge.classList.remove("inline-flex");
+      badge.classList.add("hidden");
+    }
+  }
+
+  function fetchCount() {
+    fetch(ENDPOINT, {
+      credentials: "same-origin",
+      headers: { "X-Requested-With": "XMLHttpRequest" }
+    })
+      .then(function (r) {
+        if (!r.ok) return null;
+        return r.json();
+      })
+      .then(function (data) {
+        if (data && typeof data.unread_count === "number") {
+          updateBadge(data.unread_count);
+        }
+      })
+      .catch(function () {});
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      fetchCount();
+      schedule();
+    }, POLL_MS);
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) {
+      fetchCount();
+    }
+  });
+
+  schedule();
+})();
+</script>
+{% endif %}
 {% endblock %}

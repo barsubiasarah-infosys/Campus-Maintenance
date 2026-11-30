@@ -27,6 +27,7 @@ from dashboard.views import (
     UserToggleActiveView,
     WebLoginView,
     WebLogoutView,
+    WebNotificationUnreadCountView,
 )
 
 app_name = "dashboard"
@@ -117,5 +118,10 @@ urlpatterns = [
         "users/<int:pk>/password/",
         UserSetPasswordView.as_view(),
         name="user-password",
+    ),
+    path(
+        "notifications/unread-count/",
+        WebNotificationUnreadCountView.as_view(),
+        name="notifications-unread-count",
     ),
 ]

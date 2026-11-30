@@ -11,7 +11,7 @@ from django.contrib.auth import (
 )
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -62,6 +62,7 @@ from dashboard.queries import (
 )
 from facilities.models import Building, Category, Room
 from maintenance.models import RequestAttachment, ServiceRequest
+from notifications.models import Notification
 from maintenance.services import (
     InvalidTransition,
     MissingRequirement,
@@ -1368,6 +1369,16 @@ class UserSetPasswordView(AdminRequiredMixin, View):
                 "form": form,
             },
         )
+
+
+class WebNotificationUnreadCountView(AdminRequiredMixin, View):
+    """Return the current admin's unread notification count as JSON."""
+
+    def get(self, request):
+        count = Notification.objects.filter(
+            user=request.user, is_read=False
+        ).count()
+        return JsonResponse({"unread_count": count})
 
 
 class ComingSoonView(AdminRequiredMixin, TemplateView):
