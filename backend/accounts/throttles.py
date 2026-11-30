@@ -9,6 +9,10 @@ class LoginRateThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
+class RegisterRateThrottle(LoginRateThrottle):
+    scope = "register"
+
+
 class AuthenticatedUserRateThrottle(UserRateThrottle):
     scope = "authenticated"
 

@@ -8,6 +8,15 @@ import '../domain/auth_user.dart';
 abstract interface class AuthRepository {
   Future<LoginResult> login({required String email, required String password});
 
+  /// Self-registers a new requester account (`POST /api/v1/auth/register/`).
+  Future<LoginResult> register({
+    required String firstName,
+    required String lastName,
+    required String email,
+    required String password,
+    required String confirmPassword,
+  });
+
   Future<AuthUser> fetchCurrentUser();
 
   /// Updates writable current-user profile fields (`PATCH /api/v1/auth/me/`).
@@ -45,6 +54,28 @@ class ApiAuthRepository implements AuthRepository {
     final response = await apiClient.post<Object?>(
       'auth/login/',
       data: <String, String>{'email': normalizedEmail, 'password': password},
+    );
+    return LoginResult.fromJson(response.data);
+  }
+
+  @override
+  Future<LoginResult> register({
+    required String firstName,
+    required String lastName,
+    required String email,
+    required String password,
+    required String confirmPassword,
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    final response = await apiClient.post<Object?>(
+      'auth/register/',
+      data: <String, String>{
+        'first_name': firstName.trim(),
+        'last_name': lastName.trim(),
+        'email': normalizedEmail,
+        'password': password,
+        'confirm_password': confirmPassword,
+      },
     );
     return LoginResult.fromJson(response.data);
   }

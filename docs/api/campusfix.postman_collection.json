@@ -10,6 +10,41 @@
       "name": "1. Requester Role (Submit, Edit, Evidence, Acknowledge)",
       "item": [
         {
+          "name": "1.0 Requester Register",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const data = pm.response.json();",
+                  "    pm.environment.set('requester_token', data.token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Elena\",\n  \"last_name\": \"Ramos\",\n  \"email\": \"elena.ramos@campusfix.test\",\n  \"password\": \"CampusFix2026!\",\n  \"confirm_password\": \"CampusFix2026!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "register", ""]
+            }
+          }
+        },
+        {
           "name": "1.1 Requester Login",
           "event": [
             {

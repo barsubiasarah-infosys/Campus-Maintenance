@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/config/app_config.dart';
 import '../../../../core/network/api_exception.dart';
+import '../../../../core/router/app_router.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../../../../core/widgets/offline_banner.dart';
@@ -11,6 +13,7 @@ import '../../../../core/widgets/primary_button.dart';
 import '../application/session_controller.dart';
 import '../application/session_state.dart';
 import '../data/server_address_storage.dart';
+import 'auth_form_widgets.dart';
 
 /// Email and password sign-in screen for CampusFix mobile users.
 class LoginScreen extends ConsumerStatefulWidget {
@@ -187,9 +190,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           .login(email: normalizedEmail, password: password);
     } on ApiException catch (error) {
       if (!mounted) return;
-      final serverEmailError = _firstFieldError(error.details, 'email');
-      final serverPasswordError = _firstFieldError(error.details, 'password');
-      final nonFieldError = _firstFieldError(error.details, 'non_field_errors');
+      final serverEmailError = firstFieldError(error.details, 'email');
+      final serverPasswordError = firstFieldError(error.details, 'password');
+      final nonFieldError = firstFieldError(error.details, 'non_field_errors');
 
       setState(() {
         _emailError = serverEmailError;
@@ -210,21 +213,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         });
       }
     }
-  }
-
-  static String? _firstFieldError(Map<String, dynamic> details, String field) {
-    final value = details[field];
-    if (value is String && value.trim().isNotEmpty) {
-      return value.trim();
-    }
-    if (value is List) {
-      for (final item in value) {
-        if (item is String && item.trim().isNotEmpty) {
-          return item.trim();
-        }
-      }
-    }
-    return null;
   }
 
   @override
@@ -296,7 +284,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             if (sessionNotice != null &&
                                 _bannerMessage == null) ...<Widget>[
                               const SizedBox(height: AppSpacing.s16),
-                              _InlineAlertBanner(
+                              AuthInlineBanner(
                                 icon: Icons.info_outline_rounded,
                                 message: sessionNotice,
                                 colors: tokens.alertWarning,
@@ -304,7 +292,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ],
                             if (_bannerMessage != null) ...<Widget>[
                               const SizedBox(height: AppSpacing.s16),
-                              _InlineAlertBanner(
+                              AuthInlineBanner(
                                 icon: _isNetworkFailure
                                     ? Icons.wifi_off_rounded
                                     : Icons.error_outline_rounded,
@@ -359,6 +347,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   : 'Sign in',
                               isLoading: _isSubmitting,
                               onPressed: _submit,
+                            ),
+                            const SizedBox(height: AppSpacing.s16),
+                            Center(
+                              child: Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: AppSpacing.s4,
+                                children: <Widget>[
+                                  Text(
+                                    "Don't have an account?",
+                                    style: textTheme.bodyMedium?.copyWith(
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    key: const Key(
+                                      'login_create_account_button',
+                                    ),
+                                    onPressed: _isSubmitting
+                                        ? null
+                                        : () => context.push(AppRoutes.signup),
+                                    child: const Text('Create account'),
+                                  ),
+                                ],
+                              ),
                             ),
                             if (kDebugMode && showDebugServerField) ...<Widget>[
                               const SizedBox(height: AppSpacing.s20),
@@ -468,44 +481,6 @@ class _DebugServerAddressSection extends StatelessWidget {
           ],
         ),
       ],
-    );
-  }
-}
-
-class _InlineAlertBanner extends StatelessWidget {
-  const _InlineAlertBanner({
-    required this.icon,
-    required this.message,
-    required this.colors,
-  });
-
-  final IconData icon;
-  final String message;
-  final TokenColorPair colors;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.s12),
-      decoration: BoxDecoration(
-        color: colors.background,
-        borderRadius: BorderRadius.circular(AppRadii.control),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Icon(icon, color: colors.foreground, size: AppSpacing.s20),
-          const SizedBox(width: AppSpacing.s8),
-          Expanded(
-            child: Text(
-              message,
-              style: textTheme.bodyMedium?.copyWith(color: colors.foreground),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

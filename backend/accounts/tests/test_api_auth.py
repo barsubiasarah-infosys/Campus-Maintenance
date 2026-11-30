@@ -280,3 +280,171 @@ class AuthAPITests(APITestCase):
         self._assert_error_envelope(
             res, 401, "token_expired", expect_www_auth=True
         )
+
+    def test_register_creates_active_requester_and_returns_auth_payload(self):
+        self.client.credentials()
+        res = self.client.post(
+            "/api/v1/auth/register/",
+            {
+                "first_name": "  Elena ",
+                "last_name": " Ramos ",
+                "email": "  Elena.Ramos@CampusFix.Test ",
+                "password": "StrongPass#9042!",
+                "confirm_password": "StrongPass#9042!",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(set(res.data.keys()), {"token", "expires_at", "user"})
+        self.assertEqual(res.data["user"]["email"], "elena.ramos@campusfix.test")
+        self.assertEqual(res.data["user"]["first_name"], "Elena")
+        self.assertEqual(res.data["user"]["last_name"], "Ramos")
+        self.assertEqual(res.data["user"]["role"], User.Role.REQUESTER)
+
+        user = User.objects.get(email="elena.ramos@campusfix.test")
+        self.assertTrue(user.is_active)
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.is_superuser)
+        self.assertEqual(user.role, User.Role.REQUESTER)
+        self.assertIsNotNone(user.last_login)
+        self.assertTrue(user.check_password("StrongPass#9042!"))
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {res.data['token']}")
+        me_res = self.client.get("/api/v1/auth/me/")
+        self.assertEqual(me_res.status_code, 200)
+        self.assertEqual(me_res.data["email"], "elena.ramos@campusfix.test")
+        self.assertEqual(me_res.data["role"], User.Role.REQUESTER)
+
+    def test_register_ignores_role_and_staff_flags(self):
+        self.client.credentials()
+        admin_attempt = self.client.post(
+            "/api/v1/auth/register/",
+            {
+                "first_name": "Marco",
+                "last_name": "Diaz",
+                "email": "marco.diaz@campusfix.test",
+                "password": "StrongPass#9042!",
+                "confirm_password": "StrongPass#9042!",
+                "role": "admin",
+                "is_staff": True,
+                "is_superuser": True,
+            },
+            format="json",
+        )
+        self.assertEqual(admin_attempt.status_code, 201)
+        self.assertEqual(admin_attempt.data["user"]["role"], User.Role.REQUESTER)
+        admin_user = User.objects.get(email="marco.diaz@campusfix.test")
+        self.assertEqual(admin_user.role, User.Role.REQUESTER)
+        self.assertFalse(admin_user.is_staff)
+        self.assertFalse(admin_user.is_superuser)
+
+        tech_attempt = self.client.post(
+            "/api/v1/auth/register/",
+            {
+                "first_name": "Nina",
+                "last_name": "Lopez",
+                "email": "nina.lopez@campusfix.test",
+                "password": "StrongPass#9042!",
+                "confirm_password": "StrongPass#9042!",
+                "role": "technician",
+            },
+            format="json",
+        )
+        self.assertEqual(tech_attempt.status_code, 201)
+        self.assertEqual(tech_attempt.data["user"]["role"], User.Role.REQUESTER)
+        tech_user = User.objects.get(email="nina.lopez@campusfix.test")
+        self.assertEqual(tech_user.role, User.Role.REQUESTER)
+
+    def test_register_rejects_duplicate_email_case_insensitively(self):
+        self.client.credentials()
+        res = self.client.post(
+            "/api/v1/auth/register/",
+            {
+                "first_name": "Other",
+                "last_name": "User",
+                "email": "REQUESTER1@campusfix.test",
+                "password": "StrongPass#9042!",
+                "confirm_password": "StrongPass#9042!",
+            },
+            format="json",
+        )
+        self._assert_error_envelope(res, 400, "validation_error")
+        self.assertIn("email", res.data["error"]["details"])
+
+    def test_register_validates_passwords_and_required_fields(self):
+        self.client.credentials()
+        mismatch_and_weak = self.client.post(
+            "/api/v1/auth/register/",
+            {
+                "first_name": "Clara",
+                "last_name": "Reyes",
+                "email": "clara.reyes@campusfix.test",
+                "password": "short",
+                "confirm_password": "different-password",
+            },
+            format="json",
+        )
+        self._assert_error_envelope(mismatch_and_weak, 400, "validation_error")
+        self.assertIn("password", mismatch_and_weak.data["error"]["details"])
+        self.assertIn("confirm_password", mismatch_and_weak.data["error"]["details"])
+        self.assertFalse(
+            User.objects.filter(email="clara.reyes@campusfix.test").exists()
+        )
+
+        blank_fields = self.client.post(
+            "/api/v1/auth/register/",
+            {
+                "first_name": "   ",
+                "last_name": "",
+                "email": "not-an-email",
+                "password": "StrongPass#9042!",
+                "confirm_password": "StrongPass#9042!",
+            },
+            format="json",
+        )
+        self._assert_error_envelope(blank_fields, 400, "validation_error")
+        self.assertIn("first_name", blank_fields.data["error"]["details"])
+        self.assertIn("last_name", blank_fields.data["error"]["details"])
+        self.assertIn("email", blank_fields.data["error"]["details"])
+
+    def test_register_throttling_enforces_10_per_minute_per_ip(self):
+        self.client.credentials()
+        for _ in range(10):
+            res = self.client.post(
+                "/api/v1/auth/register/",
+                {"email": "bad-email"},
+                format="json",
+            )
+            self.assertEqual(res.status_code, 400)
+
+        throttled = self.client.post(
+            "/api/v1/auth/register/",
+            {"email": "bad-email"},
+            format="json",
+        )
+        self._assert_error_envelope(throttled, 429, "throttled")
+
+    def test_registered_requester_can_use_requester_endpoints_only(self):
+        self.client.credentials()
+        res = self.client.post(
+            "/api/v1/auth/register/",
+            {
+                "first_name": "Sam",
+                "last_name": "Santos",
+                "email": "sam.santos@campusfix.test",
+                "password": "StrongPass#9042!",
+                "confirm_password": "StrongPass#9042!",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {res.data['token']}")
+        requests_list = self.client.get("/api/v1/requests/")
+        self.assertEqual(requests_list.status_code, 200)
+
+        technicians_res = self.client.get("/api/v1/technicians/")
+        self._assert_error_envelope(technicians_res, 403, "permission_denied")
+
+        reports_res = self.client.get("/api/v1/reports/summary/")
+        self._assert_error_envelope(reports_res, 403, "permission_denied")

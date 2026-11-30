@@ -154,6 +154,7 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_THROTTLE_RATES": {
         "login": "10/min",
+        "register": "10/min",
         "authenticated": "120/min",
     },
 }

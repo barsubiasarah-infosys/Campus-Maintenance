@@ -56,7 +56,36 @@ class SessionController extends Notifier<SessionState> {
   /// Authenticates with [email] and [password], persists the returned token
   /// and `expires_at` via M2 [SessionStorage] **before** publishing an
   /// authenticated state, and throws an [ApiException] on failure.
-  Future<void> login({required String email, required String password}) async {
+  Future<void> login({required String email, required String password}) {
+    final normalizedEmail = email.trim().toLowerCase();
+    return _establishSession(
+      () => _authRepository.login(email: normalizedEmail, password: password),
+    );
+  }
+
+  /// Registers a new requester account, persists the returned token and
+  /// `expires_at` before publishing the authenticated state, and throws an
+  /// [ApiException] on failure.
+  Future<void> register({
+    required String firstName,
+    required String lastName,
+    required String email,
+    required String password,
+    required String confirmPassword,
+  }) {
+    final normalizedEmail = email.trim().toLowerCase();
+    return _establishSession(
+      () => _authRepository.register(
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        email: normalizedEmail,
+        password: password,
+        confirmPassword: confirmPassword,
+      ),
+    );
+  }
+
+  Future<void> _establishSession(Future<LoginResult> Function() action) async {
     if (_logoutInFlight) {
       throw ApiException(
         statusCode: null,
@@ -66,16 +95,12 @@ class SessionController extends Notifier<SessionState> {
     }
 
     _loginInFlight = true;
-    final loginEpoch = ++_sessionEpoch;
+    final authEpoch = ++_sessionEpoch;
 
     try {
-      final normalizedEmail = email.trim().toLowerCase();
-      final result = await _authRepository.login(
-        email: normalizedEmail,
-        password: password,
-      );
+      final result = await action();
 
-      if (_disposed || _logoutInFlight || loginEpoch != _sessionEpoch) {
+      if (_disposed || _logoutInFlight || authEpoch != _sessionEpoch) {
         return;
       }
 
@@ -93,7 +118,7 @@ class SessionController extends Notifier<SessionState> {
         );
       }
 
-      if (_disposed || _logoutInFlight || loginEpoch != _sessionEpoch) {
+      if (_disposed || _logoutInFlight || authEpoch != _sessionEpoch) {
         await _sessionStore.clear();
         return;
       }

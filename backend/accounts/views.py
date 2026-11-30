@@ -12,12 +12,17 @@ from accounts.serializers import (
     ChangePasswordSerializer,
     LoginResponseSerializer,
     LoginSerializer,
+    RegisterSerializer,
     TechnicianWorkloadSerializer,
     TokenResponseSerializer,
     UserMeSerializer,
 )
-from accounts.services import authenticate_for_api, change_user_password
-from accounts.throttles import LoginRateThrottle
+from accounts.services import (
+    authenticate_for_api,
+    change_user_password,
+    register_requester,
+)
+from accounts.throttles import LoginRateThrottle, RegisterRateThrottle
 from maintenance.models import ServiceRequest
 
 
@@ -87,6 +92,76 @@ class LoginView(APIView):
                 "user": UserMeSerializer(user).data,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+class RegisterView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [RegisterRateThrottle]
+
+    @extend_schema(
+        tags=["Auth"],
+        summary="Register a new requester account",
+        request=RegisterSerializer,
+        responses={
+            201: LoginResponseSerializer,
+            400: OpenApiResponse(
+                description="Invalid or conflicting registration data (`validation_error`)."
+            ),
+            429: OpenApiResponse(
+                description="Too many registration attempts (`throttled`)."
+            ),
+        },
+        examples=[
+            OpenApiExample(
+                "RegisterRequest",
+                value={
+                    "first_name": "Elena",
+                    "last_name": "Ramos",
+                    "email": "elena.ramos@campusfix.test",
+                    "password": "CampusFix2026!",
+                    "confirm_password": "CampusFix2026!",
+                },
+                request_only=True,
+            ),
+            OpenApiExample(
+                "RegisterSuccess",
+                value={
+                    "token": "9944b09199c62bcf9418ad846dd0e4bbdfc6ee4b",
+                    "expires_at": "2026-11-23T16:30:00+08:00",
+                    "user": {
+                        "id": 12,
+                        "email": "elena.ramos@campusfix.test",
+                        "first_name": "Elena",
+                        "last_name": "Ramos",
+                        "role": "requester",
+                        "phone": "",
+                        "department": "",
+                    },
+                },
+                response_only=True,
+                status_codes=["201"],
+            ),
+        ],
+    )
+    def post(self, request):
+        serializer = RegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user, token, expires_at = register_requester(
+            email=serializer.validated_data["email"],
+            password=serializer.validated_data["password"],
+            confirm_password=serializer.validated_data["confirm_password"],
+            first_name=serializer.validated_data["first_name"],
+            last_name=serializer.validated_data["last_name"],
+        )
+        return Response(
+            {
+                "token": token.key,
+                "expires_at": expires_at,
+                "user": UserMeSerializer(user).data,
+            },
+            status=status.HTTP_201_CREATED,
         )
 
 

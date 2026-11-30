@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import AuthenticationFailed, ValidationError
@@ -53,3 +53,50 @@ def change_user_password(user, *, old_password, new_password):
         token, expires_at = issue_token(user)
 
     return token, expires_at
+
+
+def register_requester(*, email, password, confirm_password, first_name, last_name):
+    normalized_email = User.objects.normalize_email(email)
+    cleaned_first_name = first_name.strip()
+    cleaned_last_name = last_name.strip()
+
+    errors = {}
+    if User.objects.filter(email__iexact=normalized_email).exists():
+        errors["email"] = ["A user with that email already exists."]
+
+    if password != confirm_password:
+        errors["confirm_password"] = ["Passwords do not match."]
+
+    candidate_user = User(
+        email=normalized_email,
+        first_name=cleaned_first_name,
+        last_name=cleaned_last_name,
+        role=User.Role.REQUESTER,
+    )
+    try:
+        validate_password(password, user=candidate_user)
+    except DjangoValidationError as exc:
+        errors["password"] = list(exc.messages)
+
+    if errors:
+        raise ValidationError(errors)
+
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(
+                email=normalized_email,
+                password=password,
+                first_name=cleaned_first_name,
+                last_name=cleaned_last_name,
+                role=User.Role.REQUESTER,
+                is_staff=False,
+                is_superuser=False,
+                is_active=True,
+            )
+            user.last_login = timezone.now()
+            user.save(update_fields=["last_login"])
+            token, expires_at = issue_token(user)
+    except IntegrityError:
+        raise ValidationError({"email": ["A user with that email already exists."]})
+
+    return user, token, expires_at

@@ -9,6 +9,7 @@ import '../../features/auth/presentation/admin_notice_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/role_shells.dart';
 import '../../features/auth/presentation/session_bootstrap_screen.dart';
+import '../../features/auth/presentation/signup_screen.dart';
 import '../../features/auth/presentation/unknown_role_screen.dart';
 import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
@@ -20,6 +21,7 @@ import '../../features/technician/presentation/technician_jobs_screen.dart';
 abstract final class AppRoutes {
   static const String startup = '/startup';
   static const String login = '/login';
+  static const String signup = '/signup';
   static const String adminNotice = '/admin-notice';
   static const String accessDenied = '/access-denied';
 
@@ -59,7 +61,9 @@ String? resolveSessionRedirect(SessionState sessionState, String location) {
       return location == AppRoutes.startup ? null : AppRoutes.startup;
 
     case SessionUnauthenticated():
-      return location == AppRoutes.login ? null : AppRoutes.login;
+      return (location == AppRoutes.login || location == AppRoutes.signup)
+          ? null
+          : AppRoutes.login;
 
     case SessionUnknownRole():
       return location == AppRoutes.accessDenied ? null : AppRoutes.accessDenied;
@@ -115,6 +119,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.login,
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.signup,
+        builder: (context, state) => const SignupScreen(),
       ),
       GoRoute(
         path: AppRoutes.adminNotice,

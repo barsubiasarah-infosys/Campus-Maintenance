@@ -38,6 +38,7 @@ void main() {
         '/',
         AppRoutes.startup,
         AppRoutes.login,
+        AppRoutes.signup,
         AppRoutes.adminNotice,
         AppRoutes.accessDenied,
         AppRoutes.requesterRequests,
@@ -64,6 +65,21 @@ void main() {
           }
         }
       }
+
+      expect(
+        resolveSessionRedirect(
+          const SessionUnauthenticated(),
+          AppRoutes.signup,
+        ),
+        isNull,
+      );
+      expect(
+        resolveSessionRedirect(
+          SessionAuthenticated(user: buildTestUser(role: 'requester')),
+          AppRoutes.signup,
+        ),
+        AppRoutes.requesterRequests,
+      );
     });
   });
 

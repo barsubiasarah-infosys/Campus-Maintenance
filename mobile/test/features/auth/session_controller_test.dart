@@ -133,6 +133,63 @@ void main() {
         expect(adapter.requests[2].uri.path, '/api/v1/auth/logout/');
       },
     );
+
+    test('uses M2 ApiClient for POST auth/register/', () async {
+      final storage = SessionStorage.inMemory();
+      final adapter = _StubAdapter((options) async {
+        if (options.method == 'POST' &&
+            options.uri.path == '/api/v1/auth/register/') {
+          return ResponseBody.fromString(
+            jsonEncode(<String, Object?>{
+              'token': 'tok_register_contract',
+              'expires_at': kValidFutureExpiry,
+              'user': <String, Object?>{
+                'id': 15,
+                'email': 'elena.ramos@campusfix.test',
+                'first_name': 'Elena',
+                'last_name': 'Ramos',
+                'role': 'requester',
+                'phone': '',
+                'department': '',
+              },
+            }),
+            201,
+            headers: <String, List<String>>{
+              Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+            },
+          );
+        }
+        throw StateError('Unexpected request ${options.method} ${options.uri}');
+      });
+
+      final apiClient = ApiClient(
+        sessionStore: storage,
+        baseUrl: 'http://localhost:8000/api/v1',
+        isRelease: false,
+        httpClientAdapter: adapter,
+      );
+      addTearDown(apiClient.close);
+
+      final repo = ApiAuthRepository(apiClient: apiClient);
+      final result = await repo.register(
+        firstName: '  Elena ',
+        lastName: ' Ramos ',
+        email: '  Elena.Ramos@CampusFix.Test ',
+        password: 'StrongPass#9042!',
+        confirmPassword: 'StrongPass#9042!',
+      );
+
+      expect(result.token, 'tok_register_contract');
+      expect(result.user.role, UserRole.requester);
+      expect(result.user.email, 'elena.ramos@campusfix.test');
+      expect(adapter.requests.single.data, <String, String>{
+        'first_name': 'Elena',
+        'last_name': 'Ramos',
+        'email': 'elena.ramos@campusfix.test',
+        'password': 'StrongPass#9042!',
+        'confirm_password': 'StrongPass#9042!',
+      });
+    });
   });
 
   group('SessionController startup reliability', () {
@@ -761,6 +818,83 @@ void main() {
       expect(
         container.read(sessionControllerProvider),
         SessionAuthenticated(user: expectedUser),
+      );
+    });
+
+    test('register persists token before publishing SessionAuthenticated and clears on storage error', () async {
+      final store = InspectableSessionStore();
+      final newUser = buildTestUser(
+        id: 25,
+        email: 'elena.ramos@campusfix.test',
+        firstName: 'Elena',
+        lastName: 'Ramos',
+        role: 'requester',
+      );
+      final repo = FakeAuthRepository(
+        onRegister:
+            ({
+              required firstName,
+              required lastName,
+              required email,
+              required password,
+              required confirmPassword,
+            }) async => LoginResult(
+              token: 'tok_registered_session',
+              expiresAt: kValidFutureExpiry,
+              user: newUser,
+            ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          sessionStorageProvider.overrideWithValue(store),
+          authRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(sessionControllerProvider);
+      await _pumpMicrotasks();
+      expect(
+        container.read(sessionControllerProvider),
+        const SessionUnauthenticated(),
+      );
+
+      // Storage write failure must prevent SessionAuthenticated.
+      store.throwOnWrite = true;
+      await expectLater(
+        container
+            .read(sessionControllerProvider.notifier)
+            .register(
+              firstName: 'Elena',
+              lastName: 'Ramos',
+              email: 'elena.ramos@campusfix.test',
+              password: 'StrongPass#9042!',
+              confirmPassword: 'StrongPass#9042!',
+            ),
+        throwsA(isA<ApiException>()),
+      );
+      expect(
+        container.read(sessionControllerProvider),
+        const SessionUnauthenticated(),
+      );
+
+      // Successful registration writes token and signs user in cleanly.
+      store.throwOnWrite = false;
+      await container
+          .read(sessionControllerProvider.notifier)
+          .register(
+            firstName: 'Elena',
+            lastName: 'Ramos',
+            email: 'elena.ramos@campusfix.test',
+            password: 'StrongPass#9042!',
+            confirmPassword: 'StrongPass#9042!',
+          );
+      expect(await store.readToken(), 'tok_registered_session');
+      expect(await store.readExpiresAt(), kValidFutureExpiry);
+      expect(
+        container.read(sessionControllerProvider),
+        SessionAuthenticated(user: newUser),
       );
     });
   });

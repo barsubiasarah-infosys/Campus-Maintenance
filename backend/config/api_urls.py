@@ -12,6 +12,7 @@ from accounts.views import (
     LoginView,
     LogoutView,
     MeView,
+    RegisterView,
     TechnicianListView,
 )
 from facilities.views import BuildingListView, CategoryListView, RoomListView
@@ -52,6 +53,7 @@ class APINotFoundView(APIView):
 
 v1_urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="api-auth-login"),
+    path("auth/register/", RegisterView.as_view(), name="api-auth-register"),
     path("auth/logout/", LogoutView.as_view(), name="api-auth-logout"),
     path("auth/me/", MeView.as_view(), name="api-auth-me"),
     path(

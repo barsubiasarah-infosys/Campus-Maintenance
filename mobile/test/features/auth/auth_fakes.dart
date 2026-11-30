@@ -33,9 +33,26 @@ class RecordedLoginCall {
   final String password;
 }
 
+class RecordedRegisterCall {
+  const RecordedRegisterCall({
+    required this.firstName,
+    required this.lastName,
+    required this.email,
+    required this.password,
+    required this.confirmPassword,
+  });
+
+  final String firstName;
+  final String lastName;
+  final String email;
+  final String password;
+  final String confirmPassword;
+}
+
 class FakeAuthRepository implements AuthRepository {
   FakeAuthRepository({
     this.onLogin,
+    this.onRegister,
     this.onFetchCurrentUser,
     this.onLogout,
     this.onUpdateCurrentUser,
@@ -43,6 +60,14 @@ class FakeAuthRepository implements AuthRepository {
   });
 
   Future<LoginResult> Function(String email, String password)? onLogin;
+  Future<LoginResult> Function({
+    required String firstName,
+    required String lastName,
+    required String email,
+    required String password,
+    required String confirmPassword,
+  })?
+  onRegister;
   Future<AuthUser> Function()? onFetchCurrentUser;
   Future<void> Function()? onLogout;
   Future<AuthUser> Function({
@@ -59,6 +84,7 @@ class FakeAuthRepository implements AuthRepository {
   onChangePassword;
 
   final List<RecordedLoginCall> loginCalls = <RecordedLoginCall>[];
+  final List<RecordedRegisterCall> registerCalls = <RecordedRegisterCall>[];
   final List<
     ({String firstName, String lastName, String phone, String department})
   >
@@ -80,6 +106,41 @@ class FakeAuthRepository implements AuthRepository {
       throw UnimplementedError('FakeAuthRepository.onLogin was not configured');
     }
     return handler(normalized, password);
+  }
+
+  @override
+  Future<LoginResult> register({
+    required String firstName,
+    required String lastName,
+    required String email,
+    required String password,
+    required String confirmPassword,
+  }) {
+    final trimmedFirstName = firstName.trim();
+    final trimmedLastName = lastName.trim();
+    final normalizedEmail = email.trim().toLowerCase();
+    registerCalls.add(
+      RecordedRegisterCall(
+        firstName: trimmedFirstName,
+        lastName: trimmedLastName,
+        email: normalizedEmail,
+        password: password,
+        confirmPassword: confirmPassword,
+      ),
+    );
+    final handler = onRegister;
+    if (handler == null) {
+      throw UnimplementedError(
+        'FakeAuthRepository.onRegister was not configured',
+      );
+    }
+    return handler(
+      firstName: trimmedFirstName,
+      lastName: trimmedLastName,
+      email: normalizedEmail,
+      password: password,
+      confirmPassword: confirmPassword,
+    );
   }
 
   @override

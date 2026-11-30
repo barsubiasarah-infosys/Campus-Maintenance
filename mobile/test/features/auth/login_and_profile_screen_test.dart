@@ -11,6 +11,8 @@ import 'package:campusfix/features/auth/data/auth_repository.dart';
 import 'package:campusfix/features/auth/data/server_address_storage.dart';
 import 'package:campusfix/features/auth/data/session_storage.dart';
 import 'package:campusfix/features/auth/domain/auth_user.dart';
+import 'package:campusfix/features/auth/presentation/signup_screen.dart';
+import 'package:campusfix/features/requests/presentation/home_screen.dart';
 import 'package:dio/dio.dart' show ResponseBody;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -787,6 +789,261 @@ void main() {
           adapter.recordedRequests.last.uri.toString(),
           'http://localhost:8000/api/v1/auth/login/',
         );
+      },
+    );
+  });
+
+  group('SignupScreen self-registration flow and validation', () {
+    testWidgets(
+      'navigates from LoginScreen Create account to SignupScreen and back',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final repo = FakeAuthRepository();
+
+        await tester.pumpWidget(
+          _buildAuthTestApp(
+            sessionStore: SessionStorage.inMemory(),
+            authRepository: repo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final createAccountFinder = find.byKey(
+          const Key('login_create_account_button'),
+        );
+        await tester.ensureVisible(createAccountFinder);
+        await tester.tap(createAccountFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('signup_first_name_field')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('signup_last_name_field')), findsOneWidget);
+        expect(find.byKey(const Key('signup_email_field')), findsOneWidget);
+        expect(find.byKey(const Key('signup_password_field')), findsOneWidget);
+        expect(
+          find.byKey(const Key('signup_confirm_password_field')),
+          findsOneWidget,
+        );
+
+        final signInFinder = find.byKey(const Key('signup_sign_in_button'));
+        await tester.ensureVisible(signInFinder);
+        await tester.tap(signInFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('login_email_field')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'validates required fields, email format, password length, and confirmation mismatch before API call',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final repo = FakeAuthRepository();
+
+        await tester.pumpWidget(
+          _buildAuthTestApp(
+            sessionStore: SessionStorage.inMemory(),
+            authRepository: repo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('login_create_account_button')),
+        );
+        await tester.tap(find.byKey(const Key('login_create_account_button')));
+        await tester.pumpAndSettle();
+
+        final submitFinder = find.byKey(const Key('signup_submit_button'));
+        await tester.ensureVisible(submitFinder);
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.text('First name is required.'), findsOneWidget);
+        expect(find.text('Last name is required.'), findsOneWidget);
+        expect(find.text('Email is required.'), findsOneWidget);
+        expect(find.text('Password is required.'), findsOneWidget);
+        expect(find.text('Please confirm your password.'), findsOneWidget);
+        expect(repo.registerCalls, isEmpty);
+
+        await tester.enterText(
+          find.byKey(const Key('signup_first_name_field')),
+          'Elena',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_last_name_field')),
+          'Ramos',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_email_field')),
+          'bad-email',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_password_field')),
+          'short',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_confirm_password_field')),
+          'mismatch',
+        );
+
+        await tester.ensureVisible(submitFinder);
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Enter a valid email address.'), findsOneWidget);
+        expect(
+          find.text('Password must be at least 8 characters.'),
+          findsOneWidget,
+        );
+        expect(find.text('Passwords do not match.'), findsOneWidget);
+        expect(repo.registerCalls, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'shows server field errors while preserving input and completes signup into requester home',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final storage = SessionStorage.inMemory();
+        var shouldFail = true;
+        final newUser = buildTestUser(
+          id: 42,
+          email: 'elena.ramos@campusfix.test',
+          firstName: 'Elena',
+          lastName: 'Ramos',
+          role: 'requester',
+          phone: '',
+          department: '',
+        );
+        final repo = FakeAuthRepository(
+          onRegister:
+              ({
+                required firstName,
+                required lastName,
+                required email,
+                required password,
+                required confirmPassword,
+              }) async {
+                if (shouldFail) {
+                  throw ApiException(
+                    statusCode: 400,
+                    code: 'validation_error',
+                    message: 'Please fix the highlighted fields.',
+                    details: const <String, Object>{
+                      'email': <String>[
+                        'A user with that email already exists.',
+                      ],
+                    },
+                  );
+                }
+                return LoginResult(
+                  token: 'tok_signup_success',
+                  expiresAt: kValidFutureExpiry,
+                  user: newUser,
+                );
+              },
+        );
+
+        await tester.pumpWidget(
+          _buildAuthTestApp(sessionStore: storage, authRepository: repo),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('login_create_account_button')),
+        );
+        await tester.tap(find.byKey(const Key('login_create_account_button')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('signup_first_name_field')),
+          'Elena',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_last_name_field')),
+          'Ramos',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_email_field')),
+          'elena.ramos@campusfix.test',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_password_field')),
+          'StrongPass#9042!',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_confirm_password_field')),
+          'StrongPass#9042!',
+        );
+
+        final submitFinder = find.byKey(const Key('signup_submit_button'));
+        await tester.ensureVisible(submitFinder);
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('A user with that email already exists.'),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<TextField>(
+                find.byKey(const Key('signup_first_name_field')),
+              )
+              .controller!
+              .text,
+          'Elena',
+        );
+        expect(await storage.readToken(), isNull);
+
+        shouldFail = false;
+        await tester.ensureVisible(submitFinder);
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(repo.registerCalls, hasLength(2));
+        expect(await storage.readToken(), 'tok_signup_success');
+        expect(find.byType(RequesterHomeScreen), findsOneWidget);
+      },
+    );
+
+    testScreenAtRequiredViewports(
+      'LoginScreen renders "Create account" link without overflow',
+      buildApp: () => _buildAuthTestApp(
+        sessionStore: SessionStorage.inMemory(),
+        authRepository: FakeAuthRepository(),
+      ),
+      verify: (tester, viewport) async {
+        expect(
+          find.byKey(const Key('login_create_account_button')),
+          findsOneWidget,
+        );
+        expect(find.text('Create account'), findsOneWidget);
+      },
+    );
+
+    testScreenAtRequiredViewports(
+      'SignupScreen renders without overflow',
+      buildApp: () => _buildAuthTestApp(
+        sessionStore: SessionStorage.inMemory(),
+        authRepository: FakeAuthRepository(),
+      ),
+      verify: (tester, viewport) async {
+        final createAccountFinder = find.byKey(
+          const Key('login_create_account_button'),
+        );
+        await tester.ensureVisible(createAccountFinder);
+        await tester.tap(createAccountFinder);
+        await tester.pumpAndSettle();
+        expect(find.byType(SignupScreen), findsOneWidget);
+        expect(
+          find.byKey(const Key('signup_first_name_field')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('signup_submit_button')), findsOneWidget);
       },
     );
   });

@@ -132,6 +132,58 @@ paths:
               schema:
                 $ref: '#/components/schemas/UserMe'
           description: ''
+  /api/v1/auth/register/:
+    post:
+      operationId: api_v1_auth_register_create
+      summary: Register a new requester account
+      tags:
+      - Auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            examples:
+              RegisterRequest:
+                value:
+                  first_name: Elena
+                  last_name: Ramos
+                  email: elena.ramos@campusfix.test
+                  password: CampusFix2026!
+                  confirm_password: CampusFix2026!
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                RegisterSuccess:
+                  value:
+                    token: 9944b09199c62bcf9418ad846dd0e4bbdfc6ee4b
+                    expires_at: '2026-11-23T16:30:00+08:00'
+                    user:
+                      id: 12
+                      email: elena.ramos@campusfix.test
+                      first_name: Elena
+                      last_name: Ramos
+                      role: requester
+                      phone: ''
+                      department: ''
+          description: ''
+        '400':
+          description: Invalid or conflicting registration data (`validation_error`).
+        '429':
+          description: Too many registration attempts (`throttled`).
   /api/v1/buildings/:
     get:
       operationId: api_v1_buildings_list
@@ -1501,6 +1553,36 @@ components:
         department:
           type: string
           maxLength: 120
+    RegisterRequest:
+      type: object
+      properties:
+        first_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        last_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        confirm_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - confirm_password
+      - email
+      - first_name
+      - last_name
+      - password
     RequestAttachment:
       type: object
       properties:
