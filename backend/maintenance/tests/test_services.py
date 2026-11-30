@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 import threading
 from zoneinfo import ZoneInfo
@@ -566,6 +566,92 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
 
         call_command("seed_demo", "--reset")
         self.assertEqual(ServiceRequest.objects.count(), 25)
+
+    @override_settings(DEMO_PASSWORD="DefenseSeedPassword2026!", DEBUG=False)
+    def test_seed_defense_data_populates_and_is_idempotent_without_overwriting_passwords(self):
+        from django.core.management.base import CommandError
+        from django.utils import timezone
+        from facilities.models import Building, Category, Room
+
+        with self.assertRaises(CommandError):
+            call_command("seed_defense_data")
+
+        # Give existing accounts distinct custom passwords to confirm they are preserved.
+        for account in (self.admin, self.requester1, self.tech1):
+            account.set_password("KeepExistingPass#1!")
+            account.save()
+
+        call_command("seed_defense_data", "--force")
+
+        self.assertGreaterEqual(Building.objects.filter(is_active=True).count(), 10)
+        self.assertGreaterEqual(Room.objects.filter(is_active=True).count(), 40)
+        for required_cat in (
+            "Electrical",
+            "Plumbing",
+            "HVAC / Air Conditioning",
+            "Carpentry & Furniture",
+            "IT & Network",
+            "Grounds & Janitorial",
+        ):
+            self.assertTrue(Category.objects.filter(name=required_cat, is_active=True).exists())
+
+        self.assertGreaterEqual(User.objects.filter(role=User.Role.REQUESTER, is_active=True).count(), 12)
+        self.assertGreaterEqual(User.objects.filter(role=User.Role.TECHNICIAN, is_active=True).count(), 5)
+
+        for account in (self.admin, self.requester1, self.tech1):
+            account.refresh_from_db()
+            self.assertTrue(account.check_password("KeepExistingPass#1!"))
+
+        self.assertGreaterEqual(ServiceRequest.objects.count(), 80)
+        statuses = set(ServiceRequest.objects.values_list("status", flat=True))
+        self.assertEqual(statuses, set(ServiceRequest.Status.values))
+
+        now = timezone.now()
+        self.assertGreaterEqual(
+            ServiceRequest.objects.filter(created_at__gte=now - timedelta(days=7)).count(),
+            15,
+        )
+        self.assertGreaterEqual(
+            ServiceRequest.objects.filter(created_at__lte=now - timedelta(days=30)).count(),
+            15,
+        )
+
+        tickets_with_photos = (
+            RequestAttachment.objects.values_list("request_id", flat=True).distinct().count()
+        )
+        self.assertGreaterEqual(tickets_with_photos, 25)
+
+        for attachment in RequestAttachment.objects.all()[:15]:
+            self.assertTrue(attachment.file.storage.exists(attachment.file.name))
+
+        for req in ServiceRequest.objects.filter(
+            status__in=[ServiceRequest.Status.COMPLETED, ServiceRequest.Status.CLOSED]
+        ):
+            self.assertTrue(req.attachments.filter(kind=RequestAttachment.Kind.AFTER).exists())
+            self.assertTrue(bool(req.completion_notes))
+
+        snapshot = (
+            User.objects.count(),
+            Building.objects.count(),
+            Category.objects.count(),
+            ServiceRequest.objects.count(),
+            RequestAttachment.objects.count(),
+            WorkLog.objects.count(),
+            StatusHistory.objects.count(),
+        )
+        call_command("seed_defense_data", "--force")
+        self.assertEqual(
+            (
+                User.objects.count(),
+                Building.objects.count(),
+                Category.objects.count(),
+                ServiceRequest.objects.count(),
+                RequestAttachment.objects.count(),
+                WorkLog.objects.count(),
+                StatusHistory.objects.count(),
+            ),
+            snapshot,
+        )
 
 
 class ConcurrencyWorkflowTests(WorkflowSetupMixin, TransactionTestCase):
