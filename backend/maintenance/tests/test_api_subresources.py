@@ -317,23 +317,25 @@ class SubresourceQueryAPITests(SubresourceSetupMixin, APITestCase):
             self.assertEqual(res_out.data["error"]["code"], "not_found")
 
         # Pagination + bounded queries (1 parent lookup + 1 count + 1 select_related page)
+        # Total rows: 1 initial submitted + 1 under_review + 24 set_priority = 26
         self.client.force_authenticate(user=self.admin)
         with self.assertNumQueries(3):
             p1 = self.client.get(url)
         self.assertEqual(p1.status_code, 200)
-        self.assertEqual(p1.data["count"], 25)
+        self.assertEqual(p1.data["count"], 26)
         self.assertEqual(len(p1.data["results"]), 20)
         self.assertIsNotNone(p1.data["next"])
         self.assertIsNone(p1.data["previous"])
 
         p2 = self.client.get(f"{url}?page=2")
         self.assertEqual(p2.status_code, 200)
-        self.assertEqual(len(p2.data["results"]), 5)
+        self.assertEqual(len(p2.data["results"]), 6)
         self.assertIsNone(p2.data["next"])
         self.assertIsNotNone(p2.data["previous"])
 
         # Default ordering is oldest first; ordering=-created_at puts newest first
-        self.assertIn("Initial review completed", p1.data["results"][0]["note"])
+        self.assertIn("Request submitted", p1.data["results"][0]["note"])
+        self.assertIn("Initial review completed", p1.data["results"][1]["note"])
         desc = self.client.get(f"{url}?ordering=-created_at")
         self.assertEqual(desc.status_code, 200)
         self.assertIn("Triage step 23", desc.data["results"][0]["note"])

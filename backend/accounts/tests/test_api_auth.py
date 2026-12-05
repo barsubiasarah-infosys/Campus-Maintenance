@@ -155,12 +155,28 @@ class AuthAPITests(APITestCase):
             {
                 "old_password": self.password,
                 "new_password": "UpdatedPassword456!",
+                "confirm_password": "UpdatedPassword456!",
             },
             format="json",
         )
         self.assertEqual(change_res.status_code, 200)
         new_token = change_res.data["token"]
         self.assertNotEqual(old_token, new_token)
+
+        # Confirm password mismatch rejected with 400 validation_error
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {new_token}")
+        mismatch_res = self.client.post(
+            "/api/v1/auth/change-password/",
+            {
+                "old_password": "UpdatedPassword456!",
+                "new_password": "AnotherPassword789!",
+                "confirm_password": "DifferentPassword789!",
+            },
+            format="json",
+        )
+        self.assertEqual(mismatch_res.status_code, 400)
+        self.assertEqual(mismatch_res.data["error"]["code"], "validation_error")
+        self.assertIn("confirm_password", mismatch_res.data["error"]["details"])
 
         # Old token rejected
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {old_token}")

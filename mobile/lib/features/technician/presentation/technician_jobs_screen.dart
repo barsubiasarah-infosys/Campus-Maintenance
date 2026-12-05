@@ -11,6 +11,7 @@ import '../../../core/widgets/offline_banner.dart';
 import '../../../core/widgets/request_card.dart';
 import '../../../core/widgets/skeleton_list.dart';
 import '../../requests/presentation/request_detail_screen.dart';
+import '../../requests/presentation/request_list_filter_bar.dart';
 import '../application/technician_jobs_controller.dart';
 
 /// Technician Jobs screen (`Jobs` bottom-navigation tab) with three status tabs
@@ -23,6 +24,7 @@ class TechnicianJobsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selectedTab = ref.watch(selectedTechnicianJobTabProvider);
+    final filters = ref.watch(technicianListFiltersProvider);
     final jobsAsync = ref.watch(technicianJobsControllerProvider);
 
     return Scaffold(
@@ -37,6 +39,20 @@ class TechnicianJobsScreen extends ConsumerWidget {
         child: Column(
           children: <Widget>[
             const OfflineBanner(),
+            RequestSearchAndFilterBar(
+              filters: filters,
+              searchKeyPrefix: 'technician',
+              onSearchChanged: (query) {
+                ref
+                    .read(technicianJobsControllerProvider.notifier)
+                    .setSearch(query);
+              },
+              onApplyFilters: (next) {
+                ref
+                    .read(technicianJobsControllerProvider.notifier)
+                    .applyFilters(next);
+              },
+            ),
             _TechnicianJobTabBar(
               selectedTab: selectedTab,
               onSelected: (tab) {
@@ -266,6 +282,8 @@ class _TechnicianJobsListContent extends ConsumerWidget {
                 reference: item.referenceNo,
                 title: item.title,
                 locationText: item.locationText,
+                categoryName: item.category.name,
+                slaState: item.slaState,
                 requesterName: item.requester.fullName,
                 createdAgoText: RequestCard.formatRelativeAge(
                   item.createdAt,

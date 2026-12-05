@@ -16,7 +16,15 @@
           {% include "partials/status_chip.html" with status=entry.to_status %}
         {% elif entry.from_status and entry.from_status == entry.to_status %}
           {% include "partials/status_chip.html" with status=entry.to_status %}
-          <span class="text-xs font-medium text-ink">Priority changed</span>
+          <span class="text-xs font-medium text-ink">
+            {% if "Priority changed" in entry.note %}
+              Priority changed
+            {% elif "Reassigned" in entry.note %}
+              Technician reassigned
+            {% else %}
+              Request updated
+            {% endif %}
+          </span>
         {% else %}
           {% include "partials/status_chip.html" with status=entry.to_status %}
         {% endif %}

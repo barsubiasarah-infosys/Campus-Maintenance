@@ -34,6 +34,7 @@ abstract interface class AuthRepository {
   Future<PasswordChangeResult> changePassword({
     required String oldPassword,
     required String newPassword,
+    required String confirmPassword,
   });
 
   Future<void> logout();
@@ -109,12 +110,14 @@ class ApiAuthRepository implements AuthRepository {
   Future<PasswordChangeResult> changePassword({
     required String oldPassword,
     required String newPassword,
+    required String confirmPassword,
   }) async {
     final response = await apiClient.post<Object?>(
       'auth/change-password/',
       data: <String, String>{
         'old_password': oldPassword,
         'new_password': newPassword,
+        'confirm_password': confirmPassword,
       },
     );
     return PasswordChangeResult.fromJson(response.data);

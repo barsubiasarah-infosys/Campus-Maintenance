@@ -10,6 +10,13 @@
   <i data-lucide="download" class="h-4 w-4 text-muted" aria-hidden="true"></i>
   <span>Export CSV</span>
 </a>
+<a
+  href="{% url 'dashboard:request-create' %}"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+>
+  <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i>
+  <span>New Request</span>
+</a>
 {% endblock %}
 
 {% block content %}
@@ -34,6 +41,9 @@
     {% if active_status %}
       <input type="hidden" name="status" value="{{ active_status }}">
     {% endif %}
+    {% if overdue_active %}
+      <input type="hidden" name="overdue" value="true">
+    {% endif %}
 
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {% include "partials/form_field.html" with field=filter_form.q %}
@@ -46,19 +56,42 @@
       {% include "partials/form_field.html" with field=filter_form.ordering %}
     </div>
 
-    <div class="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-border">
-      <a
-        href="{% url 'dashboard:requests' %}"
-        class="inline-flex items-center justify-center px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
-      >
-        Clear
-      </a>
-      <button
-        type="submit"
-        class="inline-flex items-center justify-center px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
-      >
-        Apply
-      </button>
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
+      <div>
+        {% if overdue_active %}
+          {% query_params overdue=None page=None export=None as toggle_overdue_query %}
+          <a
+            href="{% url 'dashboard:requests' %}{% if toggle_overdue_query %}?{{ toggle_overdue_query }}{% endif %}"
+            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-danger bg-alert-error-bg text-alert-error-text text-sm font-medium transition-colors duration-150"
+          >
+            <i data-lucide="alert-triangle" class="h-4 w-4" aria-hidden="true"></i>
+            <span>Overdue only</span>
+          </a>
+        {% else %}
+          {% query_params overdue="true" page=None export=None as toggle_overdue_query %}
+          <a
+            href="{% url 'dashboard:requests' %}?{{ toggle_overdue_query }}"
+            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-muted hover:text-ink hover:bg-bg transition-colors duration-150"
+          >
+            <i data-lucide="alert-triangle" class="h-4 w-4" aria-hidden="true"></i>
+            <span>Overdue only</span>
+          </a>
+        {% endif %}
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <a
+          href="{% url 'dashboard:requests' %}"
+          class="inline-flex items-center justify-center px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+        >
+          Clear
+        </a>
+        <button
+          type="submit"
+          class="inline-flex items-center justify-center px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+        >
+          Apply
+        </button>
+      </div>
     </div>
   </form>
 </section>
@@ -75,6 +108,7 @@
             <th scope="col" class="px-5 py-3">Category</th>
             <th scope="col" class="px-5 py-3">Location</th>
             <th scope="col" class="px-5 py-3">Status</th>
+            <th scope="col" class="px-5 py-3">SLA</th>
             <th scope="col" class="px-5 py-3">Priority</th>
             <th scope="col" class="px-5 py-3">Technician</th>
             <th scope="col" class="px-5 py-3">Created</th>
@@ -108,6 +142,9 @@
             </td>
             <td class="px-5 py-3.5 whitespace-nowrap">
               {% include "partials/status_chip.html" with status=req.status %}
+            </td>
+            <td class="px-5 py-3.5 whitespace-nowrap">
+              {% include "partials/sla_pill.html" with state=req.sla_state %}
             </td>
             <td class="px-5 py-3.5 whitespace-nowrap">
               {% include "partials/priority_dot.html" with priority=req.priority %}

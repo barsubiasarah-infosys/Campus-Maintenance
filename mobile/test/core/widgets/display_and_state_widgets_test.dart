@@ -77,6 +77,11 @@ void main() {
                 pair: AppColors.statusCompleted,
               ),
               'closed': (label: 'Closed', pair: AppColors.statusClosed),
+              'cancelled': (
+                label: 'Cancelled',
+                pair: AppColors.statusCancelled,
+              ),
+              'rejected': (label: 'Rejected', pair: AppColors.statusRejected),
             };
 
         for (final entry in expectedStatuses.entries) {
@@ -131,6 +136,8 @@ void main() {
               StatusChip(status: 'in_progress'),
               StatusChip(status: 'completed'),
               StatusChip(status: 'closed'),
+              StatusChip(status: 'cancelled'),
+              StatusChip(status: 'rejected'),
               StatusChip(status: 'custom_unknown_status'),
             ],
           ),

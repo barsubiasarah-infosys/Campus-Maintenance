@@ -321,3 +321,44 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   ref.onDispose(client.close);
   return client;
 });
+
+/// Resolves the active runtime API base URL, honoring a valid debug
+/// [ServerAddressStore] override when debug overrides are active and falling
+/// back to [defaultBaseUrl] (`AppConfig.apiBaseUrl`) otherwise.
+Future<String> resolveActiveApiBaseUrl({
+  ServerAddressStore? serverAddressStore,
+  bool debugEnabled = kDebugMode,
+  String defaultBaseUrl = AppConfig.apiBaseUrl,
+}) async {
+  final debugAllowed = AppConfig.isDebugOverrideActive(
+    debugEnabled: debugEnabled,
+  );
+  if (!debugAllowed || serverAddressStore == null) {
+    return defaultBaseUrl;
+  }
+  final rawOverride = await serverAddressStore.readOverride();
+  final parsedOverride = AppConfig.tryParseDebugServerOverride(
+    rawOverride,
+    debugEnabled: debugAllowed,
+  );
+  if (parsedOverride == null) {
+    return defaultBaseUrl;
+  }
+  return parsedOverride.toString();
+}
+
+/// Active runtime API base URL provider kept in sync when the login screen
+/// saves or resets a debug server address override.
+final activeApiBaseUrlProvider = FutureProvider<String>((ref) async {
+  final debugEnabled = AppConfig.isDebugOverrideActive(
+    debugEnabled: ref.watch(debugModeEnabledProvider),
+  );
+  if (!debugEnabled) {
+    return AppConfig.apiBaseUrl;
+  }
+  final store = ref.watch(serverAddressStorageProvider);
+  return resolveActiveApiBaseUrl(
+    serverAddressStore: store,
+    debugEnabled: debugEnabled,
+  );
+});

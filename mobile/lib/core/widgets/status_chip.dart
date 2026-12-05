@@ -23,6 +23,10 @@ class StatusChip extends StatelessWidget {
         return 'Completed';
       case 'closed':
         return 'Closed';
+      case 'cancelled':
+        return 'Cancelled';
+      case 'rejected':
+        return 'Rejected';
       default:
         return status;
     }

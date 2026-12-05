@@ -3,11 +3,13 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
 from rest_framework import generics, mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.filters import SearchFilter
 from rest_framework.generics import get_object_or_404
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from accounts.models import User
 from accounts.permissions import IsAdminRole, IsRequesterRole
@@ -22,16 +24,22 @@ from maintenance.filters import (
 )
 from maintenance.models import (
     RequestAttachment,
+    RequestComment,
     ServiceRequest,
     StatusHistory,
     WorkLog,
 )
 from maintenance.serializers import (
+    AcknowledgeActionSerializer,
     AssignActionSerializer,
     CompleteActionSerializer,
     OptionalNoteSerializer,
+    ReasonActionSerializer,
+    ReassignActionSerializer,
     RequestAttachmentSerializer,
     RequestAttachmentUploadSerializer,
+    RequestCommentSerializer,
+    RequestCommentWriteSerializer,
     ReviewActionSerializer,
     ServiceRequestCreateSerializer,
     ServiceRequestDetailSerializer,
@@ -41,15 +49,27 @@ from maintenance.serializers import (
     StatusHistorySerializer,
     WorkLogCreateSerializer,
     WorkLogSerializer,
+    WorkLogUpdateSerializer,
 )
 from maintenance.services import (
     FileInvalidError,
+    acknowledge_request,
     add_attachment,
     add_worklog,
+    cancel_request,
+    create_comment,
     create_request,
+    delete_attachment,
+    delete_comment,
+    delete_worklog,
+    reassign_technician,
+    reject_request,
+    reopen_request,
     set_priority,
     transition_request,
+    update_comment,
     update_submitted_request,
+    update_worklog,
 )
 
 
@@ -68,13 +88,22 @@ class ServiceRequestViewSet(
     ]
     filterset_class = ServiceRequestFilterSet
     search_fields = ["reference_no", "title", "description"]
-    ordering_fields = ["created_at", "priority", "status"]
+    ordering_fields = ["created_at", "priority", "status", "sla_due_at"]
 
     def get_permissions(self):
         if self.action == "create":
             return [IsAuthenticated(), IsRequesterRole()]
-        if self.action in {"review", "assign", "close", "set_priority_action"}:
+        if self.action in {
+            "review",
+            "assign",
+            "close",
+            "set_priority_action",
+            "reject",
+            "reassign",
+        }:
             return [IsAuthenticated(), IsAdminRole()]
+        if self.action in {"acknowledge", "cancel", "reopen"}:
+            return [IsAuthenticated(), IsRequesterRole()]
         return [IsAuthenticated()]
 
     def get_queryset(self):
@@ -109,6 +138,12 @@ class ServiceRequestViewSet(
                     "status_history",
                     queryset=StatusHistory.objects.select_related(
                         "changed_by"
+                    ).order_by("created_at", "id"),
+                ),
+                Prefetch(
+                    "comments",
+                    queryset=RequestComment.objects.select_related(
+                        "author", "request"
                     ).order_by("created_at", "id"),
                 ),
             )
@@ -296,12 +331,16 @@ class ServiceRequestViewSet(
 
     @extend_schema(
         summary="Acknowledge resolution and close a completed request (owning requester)",
-        request=OptionalNoteSerializer,
+        request=AcknowledgeActionSerializer,
         responses={200: ServiceRequestDetailSerializer},
         examples=[
             OpenApiExample(
                 "AcknowledgeResolution",
-                value={"note": "Confirmed repaired and working properly."},
+                value={
+                    "note": "Confirmed repaired and working properly.",
+                    "rating": 5,
+                    "rating_feedback": "Fast and clean repair.",
+                },
                 request_only=True,
             ),
         ],
@@ -309,13 +348,79 @@ class ServiceRequestViewSet(
     @action(detail=True, methods=["post"], url_path="acknowledge")
     def acknowledge(self, request, pk=None):
         req_obj = self.get_object()
-        serializer = OptionalNoteSerializer(data=request.data)
+        if req_obj.requester_id != request.user.id:
+            raise PermissionDenied("Only the owning requester may acknowledge completion.")
+        serializer = AcknowledgeActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        updated = transition_request(
+        updated = acknowledge_request(
             req_obj,
-            ServiceRequest.Status.CLOSED,
             request.user,
             note=serializer.validated_data.get("note", ""),
+            rating=serializer.validated_data.get("rating"),
+            rating_feedback=serializer.validated_data.get("rating_feedback", ""),
+        )
+        return self._detail_response(updated)
+
+    @extend_schema(
+        summary="Cancel a submitted or under_review request (owning requester only)",
+        request=ReasonActionSerializer,
+        responses={200: ServiceRequestDetailSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="cancel")
+    def cancel(self, request, pk=None):
+        req_obj = self.get_object()
+        serializer = ReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = cancel_request(
+            request.user, req_obj, serializer.validated_data["reason"]
+        )
+        return self._detail_response(updated)
+
+    @extend_schema(
+        summary="Reject a submitted or under_review request (admin only)",
+        request=ReasonActionSerializer,
+        responses={200: ServiceRequestDetailSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="reject")
+    def reject(self, request, pk=None):
+        req_obj = self.get_object()
+        serializer = ReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = reject_request(
+            request.user, req_obj, serializer.validated_data["reason"]
+        )
+        return self._detail_response(updated)
+
+    @extend_schema(
+        summary="Reassign an assigned or in_progress request to another technician (admin only)",
+        request=ReassignActionSerializer,
+        responses={200: ServiceRequestDetailSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="reassign")
+    def reassign(self, request, pk=None):
+        req_obj = self.get_object()
+        serializer = ReassignActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = reassign_technician(
+            request.user,
+            req_obj,
+            serializer.validated_data["technician_id"],
+            serializer.validated_data["reason"],
+        )
+        return self._detail_response(updated)
+
+    @extend_schema(
+        summary="Dispute and reopen a completed request (owning requester only)",
+        request=ReasonActionSerializer,
+        responses={200: ServiceRequestDetailSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="reopen")
+    def reopen(self, request, pk=None):
+        req_obj = self.get_object()
+        serializer = ReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = reopen_request(
+            request.user, req_obj, serializer.validated_data["reason"]
         )
         return self._detail_response(updated)
 
@@ -533,3 +638,145 @@ class ServiceRequestWorkLogListCreateView(
             WorkLogSerializer(worklog).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+@extend_schema(tags=["Requests"])
+class ServiceRequestAttachmentDetailView(_RequestSubresourceMixin, APIView):
+    @extend_schema(
+        summary="Delete a photo attachment from a request",
+        responses={204: OpenApiResponse(description="Attachment deleted.")},
+    )
+    def delete(self, request, id, att_id):
+        req_obj = self._get_parent_request()
+        attachment = get_object_or_404(
+            RequestAttachment, pk=att_id, request=req_obj
+        )
+        delete_attachment(request.user, attachment)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Requests"])
+class ServiceRequestWorkLogDetailView(_RequestSubresourceMixin, APIView):
+    @extend_schema(
+        summary="Edit a work log entry on a request",
+        request=WorkLogUpdateSerializer,
+        responses={200: WorkLogSerializer},
+    )
+    def patch(self, request, id, log_id):
+        req_obj = self._get_parent_request()
+        worklog = get_object_or_404(WorkLog, pk=log_id, request=req_obj)
+        serializer = WorkLogUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = update_worklog(
+            request.user, worklog, serializer.validated_data["notes"]
+        )
+        return Response(
+            WorkLogSerializer(updated).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        summary="Delete a work log entry from a request",
+        responses={204: OpenApiResponse(description="Work log deleted.")},
+    )
+    def delete(self, request, id, log_id):
+        req_obj = self._get_parent_request()
+        worklog = get_object_or_404(WorkLog, pk=log_id, request=req_obj)
+        delete_worklog(request.user, worklog)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Requests"])
+class ServiceRequestCommentListCreateView(
+    _RequestSubresourceMixin, generics.ListCreateAPIView
+):
+    serializer_class = RequestCommentSerializer
+    filter_backends = [CreatedAtOrderingFilter]
+    ordering_fields = ["created_at"]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return RequestComment.objects.none()
+        req_obj = self._get_parent_request()
+        return RequestComment.objects.filter(request=req_obj).select_related(
+            "author", "request"
+        )
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        if not getattr(self, "swagger_fake_view", False):
+            ctx["parent_request"] = self._get_parent_request()
+        return ctx
+
+    @extend_schema(
+        summary="List discussion comments for a service request",
+        responses={200: RequestCommentSerializer(many=True)},
+    )
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
+    @extend_schema(
+        summary="Add a discussion comment to a service request",
+        request=RequestCommentWriteSerializer,
+        responses={201: RequestCommentSerializer},
+    )
+    def post(self, request, *args, **kwargs):
+        req_obj = self._get_parent_request()
+        serializer = RequestCommentWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        comment = create_comment(
+            request.user,
+            req_obj,
+            serializer.validated_data["body"],
+        )
+        return Response(
+            RequestCommentSerializer(
+                comment,
+                context={"request": request, "parent_request": req_obj},
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+@extend_schema(tags=["Requests"])
+class ServiceRequestCommentDetailView(_RequestSubresourceMixin, APIView):
+    @extend_schema(
+        summary="Edit a discussion comment (author only on non-terminal request)",
+        request=RequestCommentWriteSerializer,
+        responses={200: RequestCommentSerializer},
+    )
+    def patch(self, request, id, comment_id):
+        req_obj = self._get_parent_request()
+        comment = get_object_or_404(
+            RequestComment.objects.select_related("author", "request"),
+            pk=comment_id,
+            request=req_obj,
+        )
+        serializer = RequestCommentWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = update_comment(
+            request.user,
+            comment,
+            serializer.validated_data["body"],
+        )
+        return Response(
+            RequestCommentSerializer(
+                updated,
+                context={"request": request, "parent_request": req_obj},
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        summary="Delete a discussion comment (author on non-terminal or admin on non-closed request)",
+        responses={204: OpenApiResponse(description="Comment deleted.")},
+    )
+    def delete(self, request, id, comment_id):
+        req_obj = self._get_parent_request()
+        comment = get_object_or_404(
+            RequestComment.objects.select_related("request"),
+            pk=comment_id,
+            request=req_obj,
+        )
+        delete_comment(request.user, comment)
+        return Response(status=status.HTTP_204_NO_CONTENT)

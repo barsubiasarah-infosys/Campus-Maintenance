@@ -1,9 +1,16 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:campusfix/app.dart';
+import 'package:campusfix/core/network/api_client.dart';
 import 'package:campusfix/core/network/api_exception.dart';
 import 'package:campusfix/core/network/paged_response.dart';
 import 'package:campusfix/core/theme/app_theme.dart';
 import 'package:campusfix/core/widgets/offline_banner.dart';
 import 'package:campusfix/core/widgets/photo_picker.dart';
+import 'package:campusfix/core/widgets/request_photo_gallery.dart';
+import 'package:campusfix/features/auth/application/session_controller.dart';
+import 'package:campusfix/features/auth/application/session_state.dart';
 import 'package:campusfix/features/auth/data/auth_repository.dart';
 import 'package:campusfix/features/auth/data/session_storage.dart';
 import 'package:campusfix/features/requests/application/edit_request_controller.dart';
@@ -15,6 +22,7 @@ import 'package:campusfix/features/requests/presentation/add_evidence_photos_scr
 import 'package:campusfix/features/requests/presentation/edit_request_screen.dart';
 import 'package:campusfix/features/requests/presentation/request_detail_screen.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -133,12 +141,25 @@ class _TrackingActionsRequestsRepository implements RequestsRepository {
       <({int id, Map<String, Object?> fields})>[];
   final List<({int id, String? note})> acknowledgeCalls =
       <({int id, String? note})>[];
+  final List<({int id, String reason})> cancelCalls =
+      <({int id, String reason})>[];
+  final List<({int id, String reason})> reopenCalls =
+      <({int id, String reason})>[];
   final List<({int requestId, String photoName, String kind})> uploadCalls =
       <({int requestId, String photoName, String kind})>[];
+  final List<({int requestId, int attachmentId})> deleteAttachmentCalls =
+      <({int requestId, int attachmentId})>[];
 
   @override
   Future<PagedResponse<RequestSummary>> list({
     String? status,
+    List<RequestStatus>? statuses,
+    String? search,
+    String? priority,
+    int? categoryId,
+    int? buildingId,
+    bool overdueOnly = false,
+    String? ordering,
     int? page,
   }) async {
     listCalls++;
@@ -196,7 +217,12 @@ class _TrackingActionsRequestsRepository implements RequestsRepository {
   }
 
   @override
-  Future<RequestDetail> acknowledge({required int id, String? note}) async {
+  Future<RequestDetail> acknowledge({
+    required int id,
+    String? note,
+    int? rating,
+    String? ratingFeedback,
+  }) async {
     acknowledgeCalls.add((id: id, note: note));
     if (onAcknowledge != null) {
       final next = await onAcknowledge!(id, note);
@@ -204,6 +230,32 @@ class _TrackingActionsRequestsRepository implements RequestsRepository {
       return next;
     }
     return currentDetail;
+  }
+
+  @override
+  Future<RequestDetail> cancelRequest(int id, {required String reason}) async {
+    cancelCalls.add((id: id, reason: reason));
+    final next = _copyDetail(
+      currentDetail,
+      status: 'cancelled',
+      resolutionReason: reason,
+      availableActions: const <String>[],
+    );
+    currentDetail = next;
+    return next;
+  }
+
+  @override
+  Future<RequestDetail> reopenRequest(int id, {required String reason}) async {
+    reopenCalls.add((id: id, reason: reason));
+    final next = _copyDetail(
+      currentDetail,
+      status: 'under_review',
+      resolutionReason: reason,
+      availableActions: const <String>['cancel'],
+    );
+    currentDetail = next;
+    return next;
   }
 
   @override
@@ -217,10 +269,48 @@ class _TrackingActionsRequestsRepository implements RequestsRepository {
   }
 
   @override
+  Future<RequestComment> createComment({
+    required int requestId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestComment> updateComment({
+    required int requestId,
+    required int commentId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteComment({
+    required int requestId,
+    required int commentId,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<WorkLogItem> updateWorkLog({
+    required int requestId,
+    required int logId,
+    required String notes,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteWorkLog({required int requestId, required int logId}) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<RequestDetail> completeWork({
     required int id,
     required String completionNotes,
-    String? note,
   }) {
     throw UnimplementedError();
   }
@@ -250,6 +340,24 @@ class _TrackingActionsRequestsRepository implements RequestsRepository {
       attachments: <RequestAttachment>[...currentDetail.attachments, added],
     );
     return added;
+  }
+
+  @override
+  Future<void> deleteAttachment({
+    required int requestId,
+    required int attachmentId,
+  }) async {
+    deleteAttachmentCalls.add((
+      requestId: requestId,
+      attachmentId: attachmentId,
+    ));
+    currentDetail = _copyDetail(
+      currentDetail,
+      attachments: <RequestAttachment>[
+        for (final item in currentDetail.attachments)
+          if (item.id != attachmentId) item,
+      ],
+    );
   }
 }
 
@@ -306,6 +414,7 @@ RequestDetail _copyDetail(
   String? title,
   String? priority,
   String? status,
+  String? resolutionReason,
   List<RequestAttachment>? attachments,
   List<String>? availableActions,
 }) {
@@ -324,10 +433,13 @@ RequestDetail _copyDetail(
     assignedBy: base.assignedBy,
     reviewNote: base.reviewNote,
     completionNotes: base.completionNotes,
+    resolutionReason: resolutionReason ?? base.resolutionReason,
     assignedAt: base.assignedAt,
     startedAt: base.startedAt,
     completedAt: base.completedAt,
     closedAt: base.closedAt,
+    cancelledAt: base.cancelledAt,
+    rejectedAt: base.rejectedAt,
     acknowledgedAt: base.acknowledgedAt,
     createdAt: base.createdAt,
     updatedAt: DateTime.utc(2026, 11, 20, 3, 0),
@@ -875,4 +987,488 @@ void main() {
       expect(failingLookups.categoryCalls, 1);
     });
   });
+
+  group('Phase 2 Requester CRUD parity: Cancel, Reopen, resolution_reason, and Attachment Delete', () {
+    test(
+      'ApiRequestsRepository sends exact wire payloads for status=completed,closed, cancel, reopen, attachment delete, and worklog edit/delete',
+      () async {
+        final recorded = <RequestOptions>[];
+        final detailMap = <String, Object?>{
+          'id': 42,
+          'reference_no': 'MR-2026-0042',
+          'title': 'Flickering corridor bulb',
+          'description': 'Bulb flickers.',
+          'status': 'cancelled',
+          'priority': 'medium',
+          'category': const <String, Object>{'id': 1, 'name': 'Electrical'},
+          'building': const <String, Object>{
+            'id': 2,
+            'name': 'Science',
+            'code': 'SCI',
+          },
+          'room': null,
+          'requester': const <String, Object>{
+            'id': 4,
+            'email': 'requester1@campusfix.test',
+            'first_name': 'Andrea',
+            'last_name': 'Cruz',
+            'full_name': 'Andrea Cruz',
+            'role': 'requester',
+          },
+          'resolution_reason': 'Duplicate of MR-2026-0040.',
+          'cancelled_at': '2026-12-01T08:00:00Z',
+          'rejected_at': null,
+          'created_at': '2026-12-01T07:00:00Z',
+          'updated_at': '2026-12-01T08:00:00Z',
+          'available_actions': const <String>[],
+        };
+
+        final adapter = _Phase2WireAdapter((options) async {
+          recorded.add(options);
+          if (options.method == 'GET' &&
+              options.uri.path == '/api/v1/requests/') {
+            return ResponseBody.fromString(
+              jsonEncode(<String, Object?>{
+                'count': 0,
+                'next': null,
+                'previous': null,
+                'results': const <Object>[],
+              }),
+              200,
+              headers: <String, List<String>>{
+                Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+              },
+            );
+          }
+          if (options.method == 'POST' &&
+              (options.uri.path == '/api/v1/requests/42/cancel/' ||
+                  options.uri.path == '/api/v1/requests/42/reopen/')) {
+            return ResponseBody.fromString(
+              jsonEncode(detailMap),
+              200,
+              headers: <String, List<String>>{
+                Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+              },
+            );
+          }
+          if (options.method == 'PATCH' &&
+              options.uri.path == '/api/v1/requests/42/worklogs/77/') {
+            return ResponseBody.fromString(
+              jsonEncode(const <String, Object?>{
+                'id': 77,
+                'request': 42,
+                'notes': 'Updated breaker amperage reading.',
+                'created_at': '2026-12-01T09:00:00Z',
+              }),
+              200,
+              headers: <String, List<String>>{
+                Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+              },
+            );
+          }
+          if (options.method == 'DELETE' &&
+              (options.uri.path == '/api/v1/requests/42/attachments/88/' ||
+                  options.uri.path == '/api/v1/requests/42/worklogs/77/')) {
+            return ResponseBody.fromString('', 204);
+          }
+          throw StateError('Unexpected ${options.method} ${options.uri}');
+        });
+
+        final storage = SessionStorage.inMemory(
+          initialValues: const <String, String>{
+            SessionStorage.tokenKey: 'tok_p2_wire',
+            SessionStorage.expiresAtKey: kValidFutureExpiry,
+          },
+        );
+        final client = ApiClient(
+          sessionStore: storage,
+          baseUrl: 'http://localhost:8000/api/v1',
+          isRelease: false,
+          httpClientAdapter: adapter,
+        );
+        addTearDown(client.close);
+
+        final repo = ApiRequestsRepository(apiClient: client);
+
+        await repo.list(
+          statuses: const <RequestStatus>[
+            RequestStatus.completed,
+            RequestStatus.closed,
+          ],
+          page: 1,
+        );
+        expect(recorded.last.uri.queryParameters['status'], 'completed,closed');
+
+        final cancelled = await repo.cancelRequest(
+          42,
+          reason: '  Duplicate of MR-2026-0040.  ',
+        );
+        expect(cancelled.status, 'cancelled');
+        expect(cancelled.resolutionReason, 'Duplicate of MR-2026-0040.');
+        expect(cancelled.cancelledAt, DateTime.utc(2026, 12, 1, 8, 0));
+        expect(recorded.last.data, <String, Object>{
+          'reason': 'Duplicate of MR-2026-0040.',
+        });
+
+        await repo.reopenRequest(42, reason: '  Leak started again. ');
+        expect(recorded.last.data, <String, Object>{
+          'reason': 'Leak started again.',
+        });
+
+        await repo.deleteAttachment(requestId: 42, attachmentId: 88);
+        expect(recorded.last.method, 'DELETE');
+        expect(recorded.last.uri.path, '/api/v1/requests/42/attachments/88/');
+
+        final editedLog = await repo.updateWorkLog(
+          requestId: 42,
+          logId: 77,
+          notes: '  Updated breaker amperage reading.  ',
+        );
+        expect(editedLog.notes, 'Updated breaker amperage reading.');
+        expect(recorded.last.data, <String, Object>{
+          'notes': 'Updated breaker amperage reading.',
+        });
+
+        await repo.deleteWorkLog(requestId: 42, logId: 77);
+        expect(recorded.last.method, 'DELETE');
+        expect(recorded.last.uri.path, '/api/v1/requests/42/worklogs/77/');
+      },
+    );
+
+    testWidgets(
+      'Cancel request validates required reason, calls cancelRequest, refreshes detail & list, and displays Cancellation reason',
+      (tester) async {
+        final initial = _buildSubmittedDetail(
+          status: 'under_review',
+          availableActions: const <String>['cancel'],
+        );
+        final repo = _TrackingActionsRequestsRepository(currentDetail: initial);
+
+        await tester.pumpWidget(_buildRequesterApp(requestsRepository: repo));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('request_card_42')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('request_action_cancel')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('request_action_cancel')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('cancel_request_dialog')), findsOneWidget);
+
+        // Blank reason rejected locally
+        await tester.tap(find.byKey(const Key('cancel_request_confirm_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Enter a reason for cancelling this request.'),
+          findsOneWidget,
+        );
+        expect(repo.cancelCalls, isEmpty);
+
+        // Valid reason cancels request and updates detail + list!
+        final listCallsBefore = repo.listCalls;
+        await tester.enterText(
+          find.byKey(const Key('cancel_request_reason_field')),
+          '  Issue resolved itself after power reset.  ',
+        );
+        await tester.tap(find.byKey(const Key('cancel_request_confirm_button')));
+        await tester.pumpAndSettle();
+
+        expect(repo.cancelCalls, hasLength(1));
+        expect(
+          repo.cancelCalls.single.reason,
+          'Issue resolved itself after power reset.',
+        );
+        expect(find.text('Cancelled'), findsOneWidget);
+        expect(find.text('Cancellation reason'), findsOneWidget);
+        expect(
+          find.text('Issue resolved itself after power reset.'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('request_action_cancel')), findsNothing);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(repo.listCalls, greaterThan(listCallsBefore));
+        expect(find.text('Cancelled'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'Reopen request renders alongside Acknowledge, validates required reason, calls reopenRequest, and refreshes detail & list',
+      (tester) async {
+        final completed = _buildSubmittedDetail(
+          status: 'completed',
+          availableActions: const <String>['acknowledge', 'reopen'],
+        );
+        final repo = _TrackingActionsRequestsRepository(
+          currentDetail: completed,
+        );
+
+        await tester.pumpWidget(_buildRequesterApp(requestsRepository: repo));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('request_card_42')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('request_action_acknowledge')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('request_action_reopen')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('request_action_reopen')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('reopen_request_dialog')), findsOneWidget);
+
+        // Blank reason rejected locally
+        await tester.tap(find.byKey(const Key('reopen_request_confirm_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Enter a reason for reopening this request.'),
+          findsOneWidget,
+        );
+        expect(repo.reopenCalls, isEmpty);
+
+        // Valid reason reopens request -> transitions to Under review!
+        await tester.enterText(
+          find.byKey(const Key('reopen_request_reason_field')),
+          '  Light fixture started flickering again after 20 minutes. ',
+        );
+        await tester.tap(find.byKey(const Key('reopen_request_confirm_button')));
+        await tester.pumpAndSettle();
+
+        expect(repo.reopenCalls, hasLength(1));
+        expect(
+          repo.reopenCalls.single.reason,
+          'Light fixture started flickering again after 20 minutes.',
+        );
+        expect(find.text('Under review'), findsOneWidget);
+        expect(find.byKey(const Key('request_action_reopen')), findsNothing);
+        expect(find.byKey(const Key('request_action_cancel')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Rejected request displays Rejected badge and Rejection reason card, and requester attachment delete is restricted strictly to submitted evidence photos',
+      (tester) async {
+        // 1. Submitted request with 1 evidence photo and 1 after photo -> delete shown ONLY on evidence!
+        final submittedWithPhotos = _copyDetail(
+          _buildSubmittedDetail(
+            status: 'submitted',
+            availableActions: const <String>['edit', 'add_photo', 'cancel'],
+          ),
+          attachments: const <RequestAttachment>[
+            RequestAttachment(
+              id: 601,
+              request: 42,
+              kind: AttachmentKind.evidence,
+              fileUrl: 'http://localhost:8000/media/ev_601.jpg',
+            ),
+            RequestAttachment(
+              id: 602,
+              request: 42,
+              kind: AttachmentKind.after,
+              fileUrl: 'http://localhost:8000/media/af_602.jpg',
+            ),
+          ],
+        );
+        final repo = _TrackingActionsRequestsRepository(
+          currentDetail: submittedWithPhotos,
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sessionStorageProvider.overrideWithValue(
+                SessionStorage.inMemory(
+                  initialValues: const <String, String>{
+                    SessionStorage.tokenKey: 'tok_req_att_del',
+                    SessionStorage.expiresAtKey: kValidFutureExpiry,
+                  },
+                ),
+              ),
+              authRepositoryProvider.overrideWithValue(
+                FakeAuthRepository(
+                  onFetchCurrentUser: () async =>
+                      buildTestUser(id: 4, role: 'requester'),
+                ),
+              ),
+              connectivitySourceProvider.overrideWithValue(
+                const _OnlineConnectivitySource(),
+              ),
+              lookupsRepositoryProvider.overrideWithValue(
+                const _ActionsLookupsRepository(),
+              ),
+              galleryImageRendererProvider.overrideWithValue(
+                const _SimpleTestGalleryRenderer(),
+              ),
+              requestsRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: const CampusFixApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('request_card_42')));
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('photo_gallery_section_after')),
+          220,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('gallery_delete_601')), findsOneWidget);
+        expect(find.byKey(const Key('gallery_delete_602')), findsNothing);
+
+        await tester.ensureVisible(find.byKey(const Key('gallery_delete_601')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('gallery_delete_601')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('delete_attachment_dialog')), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('delete_attachment_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(repo.deleteAttachmentCalls, <({int requestId, int attachmentId})>[
+          (requestId: 42, attachmentId: 601),
+        ]);
+        expect(find.byKey(const Key('gallery_thumbnail_601')), findsNothing);
+
+        // 2. Transition to rejected on server -> shows Rejected badge + Rejection reason and hides delete!
+        repo.currentDetail = _copyDetail(
+          submittedWithPhotos,
+          status: 'rejected',
+          resolutionReason: 'Out of scope: personal equipment is not covered.',
+          availableActions: const <String>[],
+        );
+        final detailScrollables = find.descendant(
+          of: find.byType(RequestDetailScreen),
+          matching: find.byType(Scrollable),
+        );
+        tester.state<ScrollableState>(detailScrollables.first).position.jumpTo(0);
+        await tester.pumpAndSettle();
+        final refreshFuture = tester
+            .state<RefreshIndicatorState>(
+              find.descendant(
+                of: find.byType(RequestDetailScreen),
+                matching: find.byType(RefreshIndicator),
+              ),
+            )
+            .show();
+        await tester.pumpAndSettle();
+        await refreshFuture;
+
+        expect(find.text('Rejected'), findsOneWidget);
+        expect(find.text('Rejection reason'), findsOneWidget);
+        expect(
+          find.text('Out of scope: personal equipment is not covered.'),
+          findsOneWidget,
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('photo_gallery_section_evidence')),
+          220,
+          scrollable: detailScrollables.first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('gallery_thumbnail_601')), findsOneWidget);
+        expect(find.byKey(const Key('gallery_delete_601')), findsNothing);
+      },
+    );
+
+    testScreenAtRequiredViewports(
+      'RequestDetailScreen with Cancel/Reopen actions, resolution_reason, and Cancel dialog renders without overflow',
+      buildApp: () {
+        final detail = _copyDetail(
+          _buildSubmittedDetail(
+            status: 'completed',
+            availableActions: const <String>['acknowledge', 'reopen', 'cancel'],
+          ),
+          attachments: const <RequestAttachment>[
+            RequestAttachment(
+              id: 601,
+              request: 42,
+              kind: AttachmentKind.evidence,
+              fileUrl: 'http://localhost:8000/media/ev_601.jpg',
+            ),
+          ],
+        );
+        final repo = _TrackingActionsRequestsRepository(currentDetail: detail);
+        return ProviderScope(
+          overrides: [
+            sessionControllerProvider.overrideWith(
+              () => _FixedRequesterSessionController(
+                SessionAuthenticated(
+                  user: buildTestUser(id: 4, role: 'requester'),
+                ),
+              ),
+            ),
+            connectivitySourceProvider.overrideWithValue(
+              const _OnlineConnectivitySource(),
+            ),
+            galleryImageRendererProvider.overrideWithValue(
+              const _SimpleTestGalleryRenderer(),
+            ),
+            requestsRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light,
+            home: const RequestDetailScreen(requestId: 42),
+          ),
+        );
+      },
+      verify: (tester, _) async {
+        expect(find.byKey(const Key('request_action_reopen')), findsOneWidget);
+        final cancelFinder = find.byKey(const Key('request_action_cancel'));
+        await tester.ensureVisible(cancelFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(cancelFinder);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('cancel_request_dialog')), findsOneWidget);
+      },
+    );
+  });
+}
+
+class _Phase2WireAdapter implements HttpClientAdapter {
+  _Phase2WireAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _handler(options);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _SimpleTestGalleryRenderer implements GalleryImageRenderer {
+  const _SimpleTestGalleryRenderer();
+
+  @override
+  Widget buildImage({
+    required BuildContext context,
+    required String imageUrl,
+    required BoxFit fit,
+    required WidgetBuilder onError,
+  }) => const SizedBox(width: 40, height: 40);
+}
+
+class _FixedRequesterSessionController extends SessionController {
+  _FixedRequesterSessionController(this._fixed);
+
+  final SessionState _fixed;
+
+  @override
+  SessionState build() => _fixed;
 }

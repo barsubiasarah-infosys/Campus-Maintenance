@@ -336,6 +336,8 @@ class RequestsListViewTests(TestCase):
                 "technician_email",
                 "created_at",
                 "completed_at",
+                "sla_due_at",
+                "sla_state",
             ],
         )
         self.assertEqual(len(rows), 5)  # header + 4 urgent rows

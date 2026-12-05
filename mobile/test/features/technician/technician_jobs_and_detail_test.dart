@@ -102,12 +102,23 @@ class _FakeTechnicianRequestsRepository implements RequestsRepository {
   @override
   Future<PagedResponse<RequestSummary>> list({
     String? status,
+    List<RequestStatus>? statuses,
+    String? search,
+    String? priority,
+    int? categoryId,
+    int? buildingId,
+    bool overdueOnly = false,
+    String? ordering,
     int? page,
   }) async {
-    listCalls.add((status: status, page: page));
+    final effectiveStatus = resolveRequestStatusQuery(
+      status: status,
+      statuses: statuses,
+    );
+    listCalls.add((status: effectiveStatus, page: page));
     final handler = onList;
     if (handler != null) {
-      return handler(status: status, page: page);
+      return handler(status: effectiveStatus, page: page);
     }
     return PagedResponse<RequestSummary>(
       count: 0,
@@ -160,7 +171,22 @@ class _FakeTechnicianRequestsRepository implements RequestsRepository {
   }
 
   @override
-  Future<RequestDetail> acknowledge({required int id, String? note}) {
+  Future<RequestDetail> acknowledge({
+    required int id,
+    String? note,
+    int? rating,
+    String? ratingFeedback,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> cancelRequest(int id, {required String reason}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> reopenRequest(int id, {required String reason}) {
     throw UnimplementedError();
   }
 
@@ -175,10 +201,23 @@ class _FakeTechnicianRequestsRepository implements RequestsRepository {
   }
 
   @override
+  Future<WorkLogItem> updateWorkLog({
+    required int requestId,
+    required int logId,
+    required String notes,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteWorkLog({required int requestId, required int logId}) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<RequestDetail> completeWork({
     required int id,
     required String completionNotes,
-    String? note,
   }) {
     throw UnimplementedError();
   }
@@ -188,6 +227,39 @@ class _FakeTechnicianRequestsRepository implements RequestsRepository {
     required int requestId,
     required PickedPhoto photo,
     required String kind,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteAttachment({
+    required int requestId,
+    required int attachmentId,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestComment> createComment({
+    required int requestId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestComment> updateComment({
+    required int requestId,
+    required int commentId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteComment({
+    required int requestId,
+    required int commentId,
   }) {
     throw UnimplementedError();
   }
@@ -401,8 +473,8 @@ Widget _wrapWithProviders({
 void main() {
   setUpAll(configureOfflineTestEnvironment);
 
-  group('TechnicianJobsController tab filtering and merged Done pager', () {
-    test('queries single status for Assigned and In progress, and merges completed + closed by created_at desc with loadMore across both streams', () async {
+  group('TechnicianJobsController tab filtering and Done server-side pagination', () {
+    test('queries single status for Assigned and In progress, and status=completed,closed with single-stream server pagination for Done', () async {
       final repo = _FakeTechnicianRequestsRepository(
         onList: ({status, page}) async {
           switch (status) {
@@ -432,10 +504,11 @@ void main() {
                   ),
                 ],
               );
-            case 'completed':
+            case 'completed,closed':
               return PagedResponse<RequestSummary>(
-                count: 3,
-                next: 'http://localhost:8000/api/v1/requests/?page=2&status=completed',
+                count: 5,
+                next:
+                    'http://localhost:8000/api/v1/requests/?page=2&status=completed%2Cclosed',
                 previous: null,
                 results: <RequestSummary>[
                   _buildJobSummary(
@@ -444,27 +517,14 @@ void main() {
                     createdAt: DateTime.utc(2026, 11, 29, 9, 30),
                   ),
                   _buildJobSummary(
-                    id: 102,
-                    status: 'completed',
-                    createdAt: DateTime.utc(2026, 11, 27, 12, 0),
-                  ),
-                ],
-              );
-            case 'closed':
-              return PagedResponse<RequestSummary>(
-                count: 4,
-                next: 'http://localhost:8000/api/v1/requests/?page=2&status=closed',
-                previous: null,
-                results: <RequestSummary>[
-                  _buildJobSummary(
                     id: 201,
                     status: 'closed',
                     createdAt: DateTime.utc(2026, 11, 28, 15, 0),
                   ),
                   _buildJobSummary(
-                    id: 202,
-                    status: 'closed',
-                    createdAt: DateTime.utc(2026, 11, 26, 10, 0),
+                    id: 102,
+                    status: 'completed',
+                    createdAt: DateTime.utc(2026, 11, 27, 12, 0),
                   ),
                 ],
               );
@@ -473,10 +533,24 @@ void main() {
           }
         },
         onListFromUrl: (nextUrl) async {
-          if (nextUrl.contains('status=completed') &&
-              nextUrl.contains('page=2')) {
+          if (nextUrl.contains('page=2')) {
             return PagedResponse<RequestSummary>(
-              count: 3,
+              count: 5,
+              next:
+                  'http://localhost:8000/api/v1/requests/?page=3&status=completed%2Cclosed',
+              previous: null,
+              results: <RequestSummary>[
+                _buildJobSummary(
+                  id: 202,
+                  status: 'closed',
+                  createdAt: DateTime.utc(2026, 11, 26, 10, 0),
+                ),
+              ],
+            );
+          }
+          if (nextUrl.contains('page=3')) {
+            return PagedResponse<RequestSummary>(
+              count: 5,
               next: null,
               previous: null,
               results: <RequestSummary>[
@@ -484,35 +558,6 @@ void main() {
                   id: 103,
                   status: 'completed',
                   createdAt: DateTime.utc(2026, 11, 25, 18, 0),
-                ),
-              ],
-            );
-          }
-          if (nextUrl.contains('status=closed') && nextUrl.contains('page=2')) {
-            return PagedResponse<RequestSummary>(
-              count: 4,
-              next:
-                  'http://localhost:8000/api/v1/requests/?page=3&status=closed',
-              previous: null,
-              results: <RequestSummary>[
-                _buildJobSummary(
-                  id: 203,
-                  status: 'closed',
-                  createdAt: DateTime.utc(2026, 11, 27, 18, 0),
-                ),
-              ],
-            );
-          }
-          if (nextUrl.contains('status=closed') && nextUrl.contains('page=3')) {
-            return PagedResponse<RequestSummary>(
-              count: 4,
-              next: null,
-              previous: null,
-              results: <RequestSummary>[
-                _buildJobSummary(
-                  id: 204,
-                  status: 'closed',
-                  createdAt: DateTime.utc(2026, 11, 24, 9, 0),
                 ),
               ],
             );
@@ -542,30 +587,29 @@ void main() {
       expect(repo.listCalls.last, (status: 'assigned', page: 1));
 
       // 2. Switch to In progress -> requests/?status=in_progress&page=1
-      await container
-          .read(technicianJobsControllerProvider.notifier)
-          .setTab(TechnicianJobTab.inProgress);
-      final inProgressState = container
-          .read(technicianJobsControllerProvider)
-          .requireValue;
+      container
+          .read(selectedTechnicianJobTabProvider.notifier)
+          .select(TechnicianJobTab.inProgress);
+      final inProgressState = await container.read(
+        technicianJobsControllerProvider.future,
+      );
       expect(inProgressState.selectedTab, TechnicianJobTab.inProgress);
       expect(inProgressState.items.map((e) => e.id), <int>[20]);
       expect(repo.listCalls.last, (status: 'in_progress', page: 1));
 
-      // 3. Switch to Done -> fetches completed page 1 and closed page 1 separately,
-      //    merged strictly by created_at descending: 101 (Nov 29), 201 (Nov 28), 102 (Nov 27), 202 (Nov 26)
-      await container
-          .read(technicianJobsControllerProvider.notifier)
-          .setTab(TechnicianJobTab.done);
-      final donePage1 = container
-          .read(technicianJobsControllerProvider)
-          .requireValue;
-      expect(donePage1.totalCount, 7);
+      // 3. Switch to Done -> single server-paginated query requests/?status=completed,closed&page=1
+      container
+          .read(selectedTechnicianJobTabProvider.notifier)
+          .select(TechnicianJobTab.done);
+      final donePage1 = await container.read(
+        technicianJobsControllerProvider.future,
+      );
+      expect(repo.listCalls.last, (status: 'completed,closed', page: 1));
+      expect(donePage1.totalCount, 5);
       expect(donePage1.hasMore, isTrue);
-      expect(donePage1.items.map((e) => e.id), <int>[101, 201, 102, 202]);
+      expect(donePage1.items.map((e) => e.id), <int>[101, 201, 102]);
 
-      // 4. First loadMore on Done -> advances BOTH completed page 2 and closed page 2,
-      //    re-merging 203 (Nov 27 18:00) ahead of 102 (Nov 27 12:00)!
+      // 4. First loadMore on Done -> follows nextUrl for page 2
       await container
           .read(technicianJobsControllerProvider.notifier)
           .loadMore();
@@ -573,40 +617,24 @@ void main() {
           .read(technicianJobsControllerProvider)
           .requireValue;
       expect(donePage2.hasMore, isTrue);
-      expect(donePage2.completedNextUrl, isNull);
-      expect(donePage2.closedNextUrl, contains('page=3'));
-      expect(donePage2.items.map((e) => e.id), <int>[
-        101,
-        201,
-        203,
-        102,
-        202,
-        103,
-      ]);
+      expect(donePage2.nextUrl, contains('page=3'));
+      expect(donePage2.items.map((e) => e.id), <int>[101, 201, 102, 202]);
 
-      // 5. Second loadMore on Done -> completed is exhausted, so ONLY closed page 3 is requested!
+      // 5. Second loadMore on Done -> follows nextUrl for page 3 and exhausts stream
       final callsBeforePage3 = repo.listFromUrlCalls.length;
       await container
           .read(technicianJobsControllerProvider.notifier)
           .loadMore();
       expect(repo.listFromUrlCalls.length, callsBeforePage3 + 1);
-      expect(repo.listFromUrlCalls.last, contains('page=3&status=closed'));
+      expect(repo.listFromUrlCalls.last, contains('page=3'));
 
       final doneAll = container
           .read(technicianJobsControllerProvider)
           .requireValue;
       expect(doneAll.hasMore, isFalse);
-      expect(doneAll.items.map((e) => e.id), <int>[
-        101,
-        201,
-        203,
-        102,
-        202,
-        103,
-        204,
-      ]);
+      expect(doneAll.items.map((e) => e.id), <int>[101, 201, 102, 202, 103]);
 
-      // 6. Calling loadMore again when both streams are exhausted makes 0 extra calls.
+      // 6. Calling loadMore again when stream is exhausted makes 0 extra calls.
       await container
           .read(technicianJobsControllerProvider.notifier)
           .loadMore();
@@ -833,18 +861,11 @@ void main() {
 
         // Scroll through location/requester, description, photos (Evidence/Before/After), timeline, and work logs.
         await tester.scrollUntilVisible(
-          find.text('Work logs'),
-          240,
+          find.byKey(const Key('photo_gallery_section_evidence')),
+          200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-
-        expect(
-          find.text(
-            'Isolated sub-panel B3 and measured 28A peak draw on circuit 4.',
-          ),
-          findsOneWidget,
-        );
         expect(
           find.byKey(const Key('photo_gallery_section_evidence')),
           findsOneWidget,
@@ -855,6 +876,20 @@ void main() {
         );
         expect(
           find.byKey(const Key('photo_gallery_section_after')),
+          findsOneWidget,
+        );
+
+        await tester.scrollUntilVisible(
+          find.text('Work logs'),
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Isolated sub-panel B3 and measured 28A peak draw on circuit 4.',
+          ),
           findsOneWidget,
         );
       },

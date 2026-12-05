@@ -16,54 +16,96 @@ import '../domain/notification_models.dart';
 
 /// Shared in-app Notifications screen (`Alerts` tab for both requester and
 /// technician roles) with pull-to-refresh, pagination, mark-read, mark-all-read,
-/// and tap-through to the referenced request detail screen.
+/// swipe/button single-delete, bulk clear-read, and tap-through to request detail.
 class NotificationsScreen extends ConsumerWidget {
   const NotificationsScreen({super.key});
+
+  Future<void> _confirmAndClearRead(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final tokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('clear_read_notifications_dialog'),
+        backgroundColor: tokens.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.card),
+          side: BorderSide(color: tokens.border, width: AppSpacing.hairline),
+        ),
+        title: Text(
+          'Clear read notifications?',
+          style: textTheme.titleLarge?.copyWith(color: tokens.text),
+        ),
+        content: SingleChildScrollView(
+          child: Text(
+            'All read notifications will be permanently removed.',
+            style: textTheme.bodyMedium?.copyWith(color: tokens.muted),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            key: const Key('clear_read_cancel_button'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('clear_read_confirm_button'),
+            style: FilledButton.styleFrom(backgroundColor: tokens.danger),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Clear read'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final result = await ref
+        .read(notificationsControllerProvider.notifier)
+        .clearReadNotifications();
+    if (!context.mounted) return;
+
+    if (result.errorMessage != null) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(result.errorMessage!)));
+      return;
+    }
+
+    final count = result.deletedCount ?? 0;
+    final message = count == 1
+        ? 'Cleared 1 read notification.'
+        : 'Cleared $count read notifications.';
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final listAsync = ref.watch(notificationsControllerProvider);
     final unreadCount = ref.watch(unreadNotificationsCountProvider);
     final loadedState = listAsync.asData?.value;
+    final isBusy =
+        loadedState != null &&
+        (loadedState.isMarkingAllRead || loadedState.isClearingRead);
     final canMarkAllRead =
         loadedState != null &&
-        !loadedState.isMarkingAllRead &&
+        !isBusy &&
         (unreadCount > 0 || loadedState.hasUnreadInLoaded);
+    final canClearRead =
+        loadedState != null &&
+        !isBusy &&
+        (loadedState.hasReadInLoaded || loadedState.totalCount > unreadCount);
+
+    final tokens = context.tokens;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Notifications'),
-        actions: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.s8),
-            child: TextButton(
-              key: const Key('notifications_mark_all_read_button'),
-              onPressed: canMarkAllRead
-                  ? () async {
-                      final error = await ref
-                          .read(notificationsControllerProvider.notifier)
-                          .markAllRead();
-                      if (!context.mounted) return;
-                      if (error != null) {
-                        ScaffoldMessenger.maybeOf(context)
-                            ?.showSnackBar(SnackBar(content: Text(error)));
-                      } else {
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          const SnackBar(
-                            content: Text('All notifications marked as read.'),
-                          ),
-                        );
-                      }
-                    }
-                  : null,
-              child: Text(
-                loadedState != null && loadedState.isMarkingAllRead
-                    ? 'Marking...'
-                    : 'Mark all read',
-              ),
-            ),
-          ),
-        ],
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(AppSpacing.hairline),
           child: Divider(height: AppSpacing.hairline),
@@ -73,6 +115,82 @@ class NotificationsScreen extends ConsumerWidget {
         child: Column(
           children: <Widget>[
             const OfflineBanner(),
+            Container(
+              width: double.infinity,
+              color: tokens.surface,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.s12,
+                vertical: AppSpacing.s4,
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.s8,
+                runSpacing: AppSpacing.s4,
+                children: <Widget>[
+                  TextButton(
+                    key: const Key('notifications_mark_all_read_button'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.s8,
+                      ),
+                      minimumSize: const Size(
+                        AppSpacing.minTouchTarget,
+                        AppSpacing.minTouchTarget,
+                      ),
+                    ),
+                    onPressed: canMarkAllRead
+                        ? () async {
+                            final error = await ref
+                                .read(notificationsControllerProvider.notifier)
+                                .markAllRead();
+                            if (!context.mounted) return;
+                            if (error != null) {
+                              ScaffoldMessenger.maybeOf(context)
+                                ?..hideCurrentSnackBar()
+                                ..showSnackBar(SnackBar(content: Text(error)));
+                            } else {
+                              ScaffoldMessenger.maybeOf(context)
+                                ?..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'All notifications marked as read.',
+                                    ),
+                                  ),
+                                );
+                            }
+                          }
+                        : null,
+                    child: Text(
+                      loadedState != null && loadedState.isMarkingAllRead
+                          ? 'Marking...'
+                          : 'Mark all read',
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('notifications_clear_read_button'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.s8,
+                      ),
+                      minimumSize: const Size(
+                        AppSpacing.minTouchTarget,
+                        AppSpacing.minTouchTarget,
+                      ),
+                    ),
+                    onPressed: canClearRead
+                        ? () => _confirmAndClearRead(context, ref)
+                        : null,
+                    child: Text(
+                      loadedState != null && loadedState.isClearingRead
+                          ? 'Clearing...'
+                          : 'Clear read',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: AppSpacing.hairline),
             Expanded(
               child: listAsync.when(
                 loading: () => const SkeletonList(),
@@ -113,8 +231,9 @@ class _NotificationsListContent extends ConsumerWidget {
           .read(notificationsControllerProvider.notifier)
           .markRead(item.id);
       if (error != null && context.mounted) {
-        ScaffoldMessenger.maybeOf(context)
-            ?.showSnackBar(SnackBar(content: Text(error)));
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(error)));
       }
     }
 
@@ -132,6 +251,27 @@ class _NotificationsListContent extends ConsumerWidget {
         ),
       );
     }
+  }
+
+  Future<bool> _handleDeleteNotification(
+    BuildContext context,
+    WidgetRef ref,
+    NotificationItem item,
+  ) async {
+    final error = await ref
+        .read(notificationsControllerProvider.notifier)
+        .deleteNotification(item.id);
+    if (!context.mounted) return error == null;
+    if (error != null) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error)));
+      return false;
+    }
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Notification deleted.')));
+    return true;
   }
 
   @override
@@ -155,6 +295,7 @@ class _NotificationsListContent extends ConsumerWidget {
       );
     }
 
+    final tokens = context.tokens;
     final showFooter =
         listState.isLoadingMore || listState.loadMoreErrorMessage != null;
     final totalCount = listState.items.length + (showFooter ? 1 : 0);
@@ -186,20 +327,47 @@ class _NotificationsListContent extends ConsumerWidget {
           itemBuilder: (context, index) {
             if (index < listState.items.length) {
               final item = listState.items[index];
-              return _NotificationCard(
-                item: item,
-                onTap: () => _handleTapNotification(context, ref, item),
-                onMarkRead: item.isRead
-                    ? null
-                    : () async {
-                        final error = await ref
-                            .read(notificationsControllerProvider.notifier)
-                            .markRead(item.id);
-                        if (error != null && context.mounted) {
-                          ScaffoldMessenger.maybeOf(context)
-                              ?.showSnackBar(SnackBar(content: Text(error)));
-                        }
-                      },
+              return Dismissible(
+                key: Key('notification_dismissible_${item.id}'),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s20,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.alertDanger.background,
+                    borderRadius: BorderRadius.circular(AppRadii.card),
+                    border: Border.all(
+                      color: tokens.danger,
+                      width: AppSpacing.hairline,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.delete_outline_rounded,
+                    color: tokens.alertDanger.foreground,
+                    size: AppSpacing.s24,
+                  ),
+                ),
+                confirmDismiss: (_) =>
+                    _handleDeleteNotification(context, ref, item),
+                child: _NotificationCard(
+                  item: item,
+                  onTap: () => _handleTapNotification(context, ref, item),
+                  onMarkRead: item.isRead
+                      ? null
+                      : () async {
+                          final error = await ref
+                              .read(notificationsControllerProvider.notifier)
+                              .markRead(item.id);
+                          if (error != null && context.mounted) {
+                            ScaffoldMessenger.maybeOf(
+                              context,
+                            )?.showSnackBar(SnackBar(content: Text(error)));
+                          }
+                        },
+                  onDelete: () => _handleDeleteNotification(context, ref, item),
+                ),
               );
             }
 
@@ -244,11 +412,13 @@ class _NotificationCard extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.onMarkRead,
+    required this.onDelete,
   });
 
   final NotificationItem item;
   final VoidCallback onTap;
   final VoidCallback? onMarkRead;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -330,23 +500,41 @@ class _NotificationCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (onMarkRead != null) ...<Widget>[
-                const SizedBox(width: AppSpacing.s4),
-                IconButton(
-                  key: Key('notification_mark_read_${item.id}'),
-                  tooltip: 'Mark as read',
-                  constraints: const BoxConstraints(
-                    minWidth: AppSpacing.minTouchTarget,
-                    minHeight: AppSpacing.minTouchTarget,
+              const SizedBox(width: AppSpacing.s4),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (onMarkRead != null)
+                    IconButton(
+                      key: Key('notification_mark_read_${item.id}'),
+                      tooltip: 'Mark as read',
+                      constraints: const BoxConstraints(
+                        minWidth: AppSpacing.minTouchTarget,
+                        minHeight: AppSpacing.minTouchTarget,
+                      ),
+                      onPressed: onMarkRead,
+                      icon: Icon(
+                        Icons.done_rounded,
+                        size: AppSpacing.s20,
+                        color: tokens.accent,
+                      ),
+                    ),
+                  IconButton(
+                    key: Key('notification_delete_${item.id}'),
+                    tooltip: 'Delete notification',
+                    constraints: const BoxConstraints(
+                      minWidth: AppSpacing.minTouchTarget,
+                      minHeight: AppSpacing.minTouchTarget,
+                    ),
+                    onPressed: onDelete,
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      size: AppSpacing.s20,
+                      color: tokens.muted,
+                    ),
                   ),
-                  onPressed: onMarkRead,
-                  icon: Icon(
-                    Icons.done_rounded,
-                    size: AppSpacing.s20,
-                    color: tokens.accent,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ],
           ),
         ),

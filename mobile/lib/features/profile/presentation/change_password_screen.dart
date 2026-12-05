@@ -81,7 +81,11 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
     try {
       final rotated = await ref
           .read(authRepositoryProvider)
-          .changePassword(oldPassword: oldPassword, newPassword: newPassword);
+          .changePassword(
+            oldPassword: oldPassword,
+            newPassword: newPassword,
+            confirmPassword: confirmPassword,
+          );
       await ref
           .read(sessionControllerProvider.notifier)
           .applyRotatedToken(
@@ -94,16 +98,25 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
       if (!mounted) return;
       String? serverOldErr;
       String? serverNewErr;
+      String? serverConfirmErr;
       if (error is ApiException && error.code == 'validation_error') {
         serverOldErr = firstFieldValidationError(error.details, 'old_password');
         serverNewErr = firstFieldValidationError(error.details, 'new_password');
+        serverConfirmErr = firstFieldValidationError(
+          error.details,
+          'confirm_password',
+        );
       }
-      final hasFieldErr = serverOldErr != null || serverNewErr != null;
+      final hasFieldErr =
+          serverOldErr != null ||
+          serverNewErr != null ||
+          serverConfirmErr != null;
 
       setState(() {
         _isSubmitting = false;
         _oldPasswordError = serverOldErr;
         _newPasswordError = serverNewErr;
+        _confirmPasswordError = serverConfirmErr;
         _bannerMessage = hasFieldErr
             ? (error is ApiException && error.message.trim().isNotEmpty
                   ? error.message.trim()

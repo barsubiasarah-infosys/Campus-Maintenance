@@ -1,8 +1,10 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart';
+import '../network/api_client.dart';
 import '../theme/app_tokens.dart';
 
 /// Ordered attachment groups displayed on request detail screens.
@@ -34,12 +36,14 @@ class GalleryPhotoItem {
     required this.kind,
     required this.imageUrl,
     this.uploadedByName,
+    this.canDelete = false,
   });
 
   final int id;
   final String kind;
   final String imageUrl;
   final String? uploadedByName;
+  final bool canDelete;
 }
 
 /// Injectable network image renderer so offline widget tests can exercise both
@@ -55,7 +59,11 @@ abstract interface class GalleryImageRenderer {
 
 /// Production [GalleryImageRenderer] backed by `cached_network_image`.
 class CachedNetworkGalleryImageRenderer implements GalleryImageRenderer {
-  const CachedNetworkGalleryImageRenderer();
+  const CachedNetworkGalleryImageRenderer({
+    this.apiBaseUrl = AppConfig.apiBaseUrl,
+  });
+
+  final String apiBaseUrl;
 
   @override
   Widget buildImage({
@@ -73,7 +81,7 @@ class CachedNetworkGalleryImageRenderer implements GalleryImageRenderer {
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
     return CachedNetworkImage(
-      imageUrl: resolveGalleryImageUrl(imageUrl),
+      imageUrl: resolveGalleryImageUrl(imageUrl, apiBaseUrl: apiBaseUrl),
       fit: fit,
       fadeInDuration: disableAnimations ? Duration.zero : AppMotion.fast,
       fadeOutDuration: disableAnimations ? Duration.zero : AppMotion.fast,
@@ -97,14 +105,20 @@ class CachedNetworkGalleryImageRenderer implements GalleryImageRenderer {
 }
 
 final galleryImageRendererProvider = Provider<GalleryImageRenderer>((ref) {
-  return const CachedNetworkGalleryImageRenderer();
+  final activeBaseUrl = ref
+      .watch(activeApiBaseUrlProvider)
+      .maybeWhen(data: (url) => url, orElse: () => AppConfig.apiBaseUrl);
+  return CachedNetworkGalleryImageRenderer(apiBaseUrl: activeBaseUrl);
 });
 
-/// Resolves relative `/media/...` URLs against the configured API origin while
-/// keeping absolute `http://` and `https://` URLs unchanged.
+/// Resolves relative `/media/...` URLs against the active runtime API origin
+/// (including an optional debug server address override) while keeping absolute
+/// `http://` and `https://` URLs unchanged.
 String resolveGalleryImageUrl(
   String rawUrl, {
   String apiBaseUrl = AppConfig.apiBaseUrl,
+  String? debugOverrideUrl,
+  bool debugEnabled = kDebugMode,
 }) {
   final trimmed = rawUrl.trim();
   if (trimmed.isEmpty) return '';
@@ -112,10 +126,22 @@ String resolveGalleryImageUrl(
   final parsed = Uri.tryParse(trimmed);
   if (parsed == null) return trimmed;
   if (parsed.hasScheme && parsed.hasAuthority) {
-    return parsed.toString();
+    final scheme = parsed.scheme.toLowerCase();
+    if (scheme == 'http' || scheme == 'https') {
+      return parsed.toString();
+    }
+    return trimmed;
+  }
+  if (!parsed.hasScheme && parsed.hasAuthority) {
+    return trimmed;
   }
 
-  final baseUri = Uri.tryParse(apiBaseUrl);
+  final overrideUri = AppConfig.tryParseDebugServerOverride(
+    debugOverrideUrl,
+    debugEnabled: debugEnabled,
+  );
+  final effectiveBaseUrl = overrideUri?.toString() ?? apiBaseUrl;
+  final baseUri = Uri.tryParse(effectiveBaseUrl);
   if (baseUri == null || !baseUri.hasScheme || !baseUri.hasAuthority) {
     return trimmed;
   }
@@ -133,11 +159,16 @@ String resolveGalleryImageUrl(
 /// Shows an explicit empty message per group when empty and opens a full-screen
 /// zoomable viewer (`InteractiveViewer`) when a thumbnail is tapped.
 class RequestPhotoGallery extends ConsumerWidget {
-  const RequestPhotoGallery({super.key, required this.photos});
+  const RequestPhotoGallery({
+    super.key,
+    required this.photos,
+    this.onDeletePhoto,
+  });
 
   static const double _thumbnailSize = 88.0;
 
   final List<GalleryPhotoItem> photos;
+  final Future<bool> Function(GalleryPhotoItem photo)? onDeletePhoto;
 
   List<GalleryPhotoItem> _photosForSection(PhotoGallerySection section) {
     return <GalleryPhotoItem>[
@@ -151,11 +182,17 @@ class RequestPhotoGallery extends ConsumerWidget {
     required PhotoGallerySection section,
     required GalleryPhotoItem photo,
   }) {
+    final deleteHandler = photo.canDelete && onDeletePhoto != null
+        ? () => onDeletePhoto!(photo)
+        : null;
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) =>
-            RequestPhotoViewerScreen(sectionTitle: section.title, photo: photo),
+        builder: (_) => RequestPhotoViewerScreen(
+          sectionTitle: section.title,
+          photo: photo,
+          onDelete: deleteHandler,
+        ),
       ),
     );
   }
@@ -163,6 +200,9 @@ class RequestPhotoGallery extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final renderer = ref.watch(galleryImageRendererProvider);
+    final activeBaseUrl = ref
+        .watch(activeApiBaseUrlProvider)
+        .maybeWhen(data: (url) => url, orElse: () => AppConfig.apiBaseUrl);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -178,11 +218,13 @@ class RequestPhotoGallery extends ConsumerWidget {
             items: _photosForSection(PhotoGallerySection.values[index]),
             thumbnailSize: _thumbnailSize,
             renderer: renderer,
+            activeBaseUrl: activeBaseUrl,
             onTapPhoto: (photo) => _openViewer(
               context,
               section: PhotoGallerySection.values[index],
               photo: photo,
             ),
+            onDeletePhoto: onDeletePhoto,
           ),
         ],
       ],
@@ -196,14 +238,18 @@ class _GalleryGroupBlock extends StatelessWidget {
     required this.items,
     required this.thumbnailSize,
     required this.renderer,
+    required this.activeBaseUrl,
     required this.onTapPhoto,
+    this.onDeletePhoto,
   });
 
   final PhotoGallerySection section;
   final List<GalleryPhotoItem> items;
   final double thumbnailSize;
   final GalleryImageRenderer renderer;
+  final String activeBaseUrl;
   final ValueChanged<GalleryPhotoItem> onTapPhoto;
+  final Future<bool> Function(GalleryPhotoItem photo)? onDeletePhoto;
 
   @override
   Widget build(BuildContext context) {
@@ -272,10 +318,19 @@ class _GalleryGroupBlock extends StatelessWidget {
               for (var i = 0; i < items.length; i++)
                 _GalleryThumbnailTile(
                   photo: items[i],
+                  resolvedImageUrl: resolveGalleryImageUrl(
+                    items[i].imageUrl,
+                    apiBaseUrl: activeBaseUrl,
+                  ),
                   semanticLabel: '${section.title} photo ${i + 1}',
+                  deleteSemanticLabel:
+                      'Delete ${section.title.toLowerCase()} photo ${i + 1}',
                   size: thumbnailSize,
                   renderer: renderer,
                   onTap: () => onTapPhoto(items[i]),
+                  onDelete: items[i].canDelete && onDeletePhoto != null
+                      ? () => onDeletePhoto!(items[i])
+                      : null,
                 ),
             ],
           ),
@@ -287,17 +342,23 @@ class _GalleryGroupBlock extends StatelessWidget {
 class _GalleryThumbnailTile extends StatelessWidget {
   const _GalleryThumbnailTile({
     required this.photo,
+    required this.resolvedImageUrl,
     required this.semanticLabel,
+    required this.deleteSemanticLabel,
     required this.size,
     required this.renderer,
     required this.onTap,
+    this.onDelete,
   });
 
   final GalleryPhotoItem photo;
+  final String resolvedImageUrl;
   final String semanticLabel;
+  final String deleteSemanticLabel;
   final double size;
   final GalleryImageRenderer renderer;
   final VoidCallback onTap;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -305,7 +366,7 @@ class _GalleryThumbnailTile extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final radius = BorderRadius.circular(AppRadii.control);
 
-    return Semantics(
+    final thumbnail = Semantics(
       container: true,
       button: true,
       label: semanticLabel,
@@ -326,7 +387,7 @@ class _GalleryThumbnailTile extends StatelessWidget {
             child: ExcludeSemantics(
               child: renderer.buildImage(
                 context: context,
-                imageUrl: photo.imageUrl,
+                imageUrl: resolvedImageUrl,
                 fit: BoxFit.cover,
                 onError: (context) => Container(
                   color: tokens.background,
@@ -358,6 +419,36 @@ class _GalleryThumbnailTile extends StatelessWidget {
         ),
       ),
     );
+
+    if (onDelete == null) {
+      return thumbnail;
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        thumbnail,
+        const SizedBox(height: AppSpacing.s4),
+        SizedBox(
+          width: size,
+          height: AppSpacing.minTouchTarget,
+          child: IconButton(
+            key: Key('gallery_delete_${photo.id}'),
+            tooltip: deleteSemanticLabel,
+            constraints: const BoxConstraints(
+              minWidth: AppSpacing.minTouchTarget,
+              minHeight: AppSpacing.minTouchTarget,
+            ),
+            onPressed: onDelete,
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              size: AppSpacing.s20,
+              color: tokens.danger,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -367,16 +458,25 @@ class RequestPhotoViewerScreen extends ConsumerWidget {
     super.key,
     required this.sectionTitle,
     required this.photo,
+    this.onDelete,
   });
 
   final String sectionTitle;
   final GalleryPhotoItem photo;
+  final Future<bool> Function()? onDelete;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
     final renderer = ref.watch(galleryImageRendererProvider);
+    final activeBaseUrl = ref
+        .watch(activeApiBaseUrlProvider)
+        .maybeWhen(data: (url) => url, orElse: () => AppConfig.apiBaseUrl);
+    final resolvedImageUrl = resolveGalleryImageUrl(
+      photo.imageUrl,
+      apiBaseUrl: activeBaseUrl,
+    );
     final uploader = photo.uploadedByName?.trim();
 
     return Scaffold(
@@ -399,6 +499,22 @@ class RequestPhotoViewerScreen extends ConsumerWidget {
           ],
         ),
         actions: <Widget>[
+          if (photo.canDelete && onDelete != null)
+            IconButton(
+              key: const Key('photo_viewer_delete_button'),
+              tooltip: 'Delete photo',
+              constraints: const BoxConstraints(
+                minWidth: AppSpacing.minTouchTarget,
+                minHeight: AppSpacing.minTouchTarget,
+              ),
+              onPressed: () async {
+                final deleted = await onDelete!();
+                if (deleted && context.mounted) {
+                  Navigator.of(context).maybePop();
+                }
+              },
+              icon: Icon(Icons.delete_outline_rounded, color: tokens.danger),
+            ),
           IconButton(
             key: const Key('photo_viewer_close_button'),
             tooltip: 'Close photo viewer',
@@ -426,7 +542,7 @@ class RequestPhotoViewerScreen extends ConsumerWidget {
               padding: const EdgeInsets.all(AppSpacing.s16),
               child: renderer.buildImage(
                 context: context,
-                imageUrl: photo.imageUrl,
+                imageUrl: resolvedImageUrl,
                 fit: BoxFit.contain,
                 onError: (context) => Center(
                   child: Column(

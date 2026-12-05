@@ -94,7 +94,9 @@ class ServiceRequestAPITests(APITestCase):
         res = self.client.post("/api/v1/requests/", payload, format="json")
         self.assertEqual(res.status_code, 201)
         self.assertEqual(res.data["status"], "submitted")
-        self.assertEqual(res.data["available_actions"], ["edit", "add_photo"])
+        self.assertEqual(
+            res.data["available_actions"], ["edit", "add_photo", "cancel"]
+        )
 
     def test_scoping_returns_404_for_others_objects_and_403_for_admin_endpoints(self):
         r1 = create_request(
@@ -480,6 +482,10 @@ class OpenAPISchemaTests(SimpleTestCase):
                 },
                 "#/components/schemas/PaginatedWorkLogList",
             ),
+            "/api/v1/requests/{id}/comments/": (
+                {"id", "ordering", "page"},
+                "#/components/schemas/PaginatedRequestCommentList",
+            ),
         }
         for path_key, (expected_params, expected_ref) in expected_subresource_get.items():
             op = paths[path_key]["get"]
@@ -490,7 +496,13 @@ class OpenAPISchemaTests(SimpleTestCase):
                 expected_ref,
             )
 
-        # Every other route under /api/v1/requests/{id}/... has only the path 'id' parameter
+        nested_detail_params = {
+            "/api/v1/requests/{id}/attachments/{att_id}/": ["id", "att_id"],
+            "/api/v1/requests/{id}/worklogs/{log_id}/": ["id", "log_id"],
+            "/api/v1/requests/{id}/comments/{comment_id}/": ["id", "comment_id"],
+        }
+
+        # Every other route under /api/v1/requests/{id}/... has only its path parameter(s)
         for path_key, path_item in paths.items():
             if not path_key.startswith("/api/v1/requests/{id}/"):
                 continue
@@ -499,12 +511,13 @@ class OpenAPISchemaTests(SimpleTestCase):
                     continue
                 if method == "get" and path_key in expected_subresource_get:
                     continue
+                expected_p = nested_detail_params.get(path_key, ["id"])
                 param_names = [
                     p["name"] for p in operation.get("parameters", [])
                 ]
                 self.assertEqual(
-                    param_names,
-                    ["id"],
+                    sorted(param_names),
+                    sorted(expected_p),
                     msg=f"Unexpected query params on {method.upper()} {path_key}: {param_names}",
                 )
 

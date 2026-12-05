@@ -6,22 +6,93 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_tokens.dart';
 
+/// Validation error thrown when a locally picked photo violates allowed
+/// format or size constraints before any upload is attempted.
+class PhotoValidationException implements Exception {
+  const PhotoValidationException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Validates a picked local photo against allowed extensions (`.jpg`, `.jpeg`,
+/// `.png`, `.webp` case-insensitive) and file size (`> 0` and `<= 5 MB`).
+///
+/// Returns `null` when valid, or a clear user-facing error message otherwise.
+String? validateLocalPhoto({
+  required String path,
+  required String name,
+  int? sizeBytes,
+}) {
+  final candidateName = name.trim().isNotEmpty ? name.trim() : path.trim();
+  final extension = _extractLowerExtension(candidateName);
+  if (!PhotoPicker.allowedExtensions.contains(extension)) {
+    return 'Unsupported file format. Choose a JPG, PNG, or WebP photo.';
+  }
+
+  int? effectiveSize = sizeBytes;
+  if (effectiveSize == null && path.trim().isNotEmpty) {
+    try {
+      final diskFile = File(path);
+      if (diskFile.existsSync()) {
+        effectiveSize = diskFile.lengthSync();
+      }
+    } on Object {
+      // Ignore filesystem probe failures on virtual/mock test paths.
+    }
+  }
+
+  if (effectiveSize != null) {
+    if (effectiveSize <= 0) {
+      return 'Selected photo file is empty. Please choose another photo.';
+    }
+    if (effectiveSize > PhotoPicker.maxFileSizeBytes) {
+      return 'Photo exceeds the 5 MB size limit. Please choose a smaller image.';
+    }
+  }
+
+  return null;
+}
+
+String _extractLowerExtension(String rawName) {
+  final normalized = rawName.replaceAll(r'\', '/');
+  final lastSlash = normalized.lastIndexOf('/');
+  final basename = lastSlash == -1
+      ? normalized
+      : normalized.substring(lastSlash + 1);
+  final dotIndex = basename.lastIndexOf('.');
+  if (dotIndex <= 0 || dotIndex == basename.length - 1) {
+    return '';
+  }
+  return basename.substring(dotIndex).toLowerCase();
+}
+
 /// Local photo selected through [PhotoPicker].
 @immutable
 class PickedPhoto {
-  const PickedPhoto({required this.path, required this.name});
+  const PickedPhoto({
+    required this.path,
+    required this.name,
+    this.sizeBytes,
+  });
 
   final String path;
   final String name;
+  final int? sizeBytes;
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is PickedPhoto && other.path == path && other.name == name;
+    return other is PickedPhoto &&
+        other.path == path &&
+        other.name == name &&
+        other.sizeBytes == sizeBytes;
   }
 
   @override
-  int get hashCode => Object.hash(path, name);
+  int get hashCode => Object.hash(path, name, sizeBytes);
 }
 
 /// Injectable photo selection interface so widget tests use deterministic fakes.
@@ -32,13 +103,16 @@ abstract interface class PhotoSource {
 
 /// Production [PhotoSource] wrapping `image_picker` with SPEC constraints.
 class ImagePickerPhotoSource implements PhotoSource {
-  ImagePickerPhotoSource({ImagePicker? picker})
-    : _picker = picker ?? ImagePicker();
+  ImagePickerPhotoSource({
+    ImagePicker? picker,
+    this.fileSizeReader,
+  }) : _picker = picker ?? ImagePicker();
 
   static const int imageQuality = 80;
   static const double maxWidth = 1600.0;
 
   final ImagePicker _picker;
+  final Future<int?> Function(XFile file)? fileSizeReader;
 
   @override
   Future<PickedPhoto?> pickFromCamera() => _pick(ImageSource.camera);
@@ -55,7 +129,27 @@ class ImagePickerPhotoSource implements PhotoSource {
     if (file == null) return null;
     final trimmedName = file.name.trim();
     final name = _basename(trimmedName.isNotEmpty ? trimmedName : file.path);
-    return PickedPhoto(path: file.path, name: name);
+
+    int? sizeBytes;
+    if (fileSizeReader != null) {
+      sizeBytes = await fileSizeReader!(file);
+    } else if (file.path.trim().isNotEmpty) {
+      final diskFile = File(file.path);
+      if (diskFile.existsSync()) {
+        sizeBytes = await file.length();
+      }
+    }
+
+    final validationError = validateLocalPhoto(
+      path: file.path,
+      name: name,
+      sizeBytes: sizeBytes,
+    );
+    if (validationError != null) {
+      throw PhotoValidationException(validationError);
+    }
+
+    return PickedPhoto(path: file.path, name: name, sizeBytes: sizeBytes);
   }
 
   static String _basename(String path) {
@@ -83,6 +177,14 @@ class PhotoPicker extends ConsumerStatefulWidget {
     this.initialPhotos = const <PickedPhoto>[],
     this.photoSource,
   }) : assert(maxPhotos > 0);
+
+  static const int maxFileSizeBytes = 5 * 1024 * 1024;
+  static const Set<String> allowedExtensions = <String>{
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.webp',
+  };
 
   final int maxPhotos;
   final ValueChanged<List<PickedPhoto>> onChanged;
@@ -180,11 +282,27 @@ class _PhotoPickerState extends ConsumerState<PhotoPicker> {
       if (_photos.length >= widget.maxPhotos) {
         return;
       }
+      final validationError = validateLocalPhoto(
+        path: picked.path,
+        name: picked.name,
+        sizeBytes: picked.sizeBytes,
+      );
+      if (validationError != null) {
+        throw PhotoValidationException(validationError);
+      }
       setState(() {
         _photos.add(picked);
         _errorMessage = null;
       });
       widget.onChanged(List<PickedPhoto>.unmodifiable(_photos));
+    } on PhotoValidationException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = error.message;
+      });
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.message)));
     } on Object {
       if (!mounted) return;
       setState(() {

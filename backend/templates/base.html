@@ -183,6 +183,14 @@
             <div id="notif-list" class="max-h-96 overflow-y-auto divide-y divide-border">
               <p class="px-4 py-6 text-center text-sm text-muted">Loading notifications...</p>
             </div>
+            <div class="px-4 py-2.5 border-t border-border bg-bg text-center">
+              <a
+                href="{% url 'dashboard:notifications' %}"
+                class="text-xs font-medium text-accent hover:underline"
+              >
+                View all notifications
+              </a>
+            </div>
           </div>
         </div>
       </div>

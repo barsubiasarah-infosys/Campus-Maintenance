@@ -60,7 +60,9 @@ class _FakeNotificationsRepository implements NotificationsRepository {
   int listCalls = 0;
   int unreadCountCalls = 0;
   final List<int> markReadCalls = <int>[];
+  final List<int> deleteCalls = <int>[];
   int markAllReadCalls = 0;
+  int clearReadCalls = 0;
 
   @override
   Future<PagedResponse<NotificationItem>> list({int? page}) async {
@@ -123,6 +125,30 @@ class _FakeNotificationsRepository implements NotificationsRepository {
       );
     }
     return unreadCount;
+  }
+
+  @override
+  Future<void> deleteNotification(int id) async {
+    deleteCalls.add(id);
+    final existing = items.where((item) => item.id == id).firstOrNull;
+    items = <NotificationItem>[
+      for (final item in items)
+        if (item.id != id) item,
+    ];
+    if (existing != null && !existing.isRead && unreadCount > 0) {
+      unreadCount -= 1;
+    }
+  }
+
+  @override
+  Future<int> clearReadNotifications() async {
+    clearReadCalls += 1;
+    final readCount = items.where((item) => item.isRead).length;
+    items = <NotificationItem>[
+      for (final item in items)
+        if (!item.isRead) item,
+    ];
+    return readCount;
   }
 }
 
@@ -277,6 +303,7 @@ void main() {
       final rotated = await repo.changePassword(
         oldPassword: 'OldPassword123!',
         newPassword: 'NewPassword456!',
+        confirmPassword: 'NewPassword456!',
       );
       expect(rotated.token, 'tok_wire_rotated');
       final pwPayload = adapter.requests[1].data as Map<String, dynamic>;
@@ -285,9 +312,55 @@ void main() {
         equals(<String, String>{
           'old_password': 'OldPassword123!',
           'new_password': 'NewPassword456!',
+          'confirm_password': 'NewPassword456!',
         }),
       );
     });
+
+    test(
+      'ApiNotificationsRepository sends DELETE notifications/{id}/ (204) and DELETE notifications/clear-read/ (200)',
+      () async {
+        final adapter = _RecordingAdapter((options) async {
+          if (options.method == 'DELETE' &&
+              options.uri.path == '/api/v1/notifications/15/') {
+            return ResponseBody.fromString('', 204);
+          }
+          if (options.method == 'DELETE' &&
+              options.uri.path == '/api/v1/notifications/clear-read/') {
+            return ResponseBody.fromString(
+              jsonEncode(const <String, Object>{'deleted': 4}),
+              200,
+              headers: <String, List<String>>{
+                Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+              },
+            );
+          }
+          throw StateError(
+            'Unexpected request: ${options.method} ${options.uri}',
+          );
+        });
+
+        final storage = SessionStorage.inMemory(
+          initialValues: const <String, String>{
+            SessionStorage.tokenKey: 'tok_notif_del',
+            SessionStorage.expiresAtKey: kValidFutureExpiry,
+          },
+        );
+        final client = ApiClient(
+          sessionStore: storage,
+          baseUrl: 'http://localhost:8000/api/v1',
+          isRelease: false,
+          httpClientAdapter: adapter,
+        );
+        addTearDown(client.close);
+
+        final repo = ApiNotificationsRepository(apiClient: client);
+        await repo.deleteNotification(15);
+        final deleted = await repo.clearReadNotifications();
+        expect(deleted, 4);
+        expect(adapter.requests, hasLength(2));
+      },
+    );
   });
 
   group(
@@ -533,7 +606,11 @@ void main() {
                   return currentUser;
                 },
             onChangePassword:
-                ({required oldPassword, required newPassword}) async {
+                ({
+                  required oldPassword,
+                  required newPassword,
+                  required confirmPassword,
+                }) async {
                   if (oldPassword != 'OldPass123!') {
                     throw ApiException(
                       statusCode: 400,
@@ -661,11 +738,122 @@ void main() {
 
           expect(await storage.readToken(), 'tok_rotated_2');
           expect(await storage.readExpiresAt(), newExpiry);
+          expect(
+            authRepo.changePasswordCalls.last.confirmPassword,
+            'NewSecurePass123!',
+          );
           expect(find.byType(ProfileScreen), findsOneWidget);
         },
       );
     },
   );
+
+  group('Notifications single delete (Dismissible + button) and Clear Read', () {
+    testWidgets(
+      'deletes unread notification via swipe and icon button while keeping unread badge in sync, and clears read notifications via confirmation dialog',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final storage = SessionStorage.inMemory(
+          initialValues: const <String, String>{
+            SessionStorage.tokenKey: 'tok_notif_crud',
+            SessionStorage.expiresAtKey: kValidFutureExpiry,
+          },
+        );
+        final authRepo = FakeAuthRepository(
+          onFetchCurrentUser: () async => buildTestUser(role: 'requester'),
+        );
+        final notifRepo = _FakeNotificationsRepository(
+          initialItems: <NotificationItem>[
+            _sampleNotification(
+              id: 101,
+              title: 'Unread alert one',
+              isRead: false,
+            ),
+            _sampleNotification(
+              id: 102,
+              title: 'Unread alert two',
+              isRead: false,
+            ),
+            _sampleNotification(
+              id: 103,
+              title: 'Read alert three',
+              isRead: true,
+            ),
+            _sampleNotification(
+              id: 104,
+              title: 'Read alert four',
+              isRead: true,
+            ),
+          ],
+          initialUnreadCount: 2,
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sessionStorageProvider.overrideWithValue(storage),
+              authRepositoryProvider.overrideWithValue(authRepo),
+              notificationsRepositoryProvider.overrideWithValue(notifRepo),
+              requestsRepositoryProvider.overrideWithValue(
+                FakeRequestsRepository(),
+              ),
+              connectivitySourceProvider.overrideWithValue(
+                const _OnlineConnectivity(),
+              ),
+            ],
+            child: const CampusFixApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Bottom-nav badge starts at 2.
+        expect(find.text('2'), findsWidgets);
+
+        await tester.tap(find.text('Alerts'));
+        await tester.pumpAndSettle();
+        expect(find.byType(NotificationsScreen), findsOneWidget);
+
+        // 1. Swipe-to-delete unread notification #101 -> decrements badge to 1!
+        await tester.drag(
+          find.byKey(const Key('notification_dismissible_101')),
+          const Offset(-500, 0),
+        );
+        await tester.pumpAndSettle();
+
+        expect(notifRepo.deleteCalls, <int>[101]);
+        expect(find.text('Unread alert one'), findsNothing);
+        expect(find.text('Notification deleted.'), findsOneWidget);
+        expect(find.text('1'), findsWidgets);
+
+        // 2. Delete read notification #103 via accessible delete IconButton -> badge stays 1!
+        await tester.tap(find.byKey(const Key('notification_delete_103')));
+        await tester.pumpAndSettle();
+
+        expect(notifRepo.deleteCalls, <int>[101, 103]);
+        expect(find.text('Read alert three'), findsNothing);
+        expect(find.text('1'), findsWidgets);
+
+        // 3. Clear read action in AppBar -> confirmation dialog -> clears #104 while keeping unread #102 & badge 1!
+        await tester.tap(
+          find.byKey(const Key('notifications_clear_read_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('clear_read_notifications_dialog')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('clear_read_confirm_button')));
+        await tester.pumpAndSettle();
+
+        expect(notifRepo.clearReadCalls, 1);
+        expect(find.text('Read alert four'), findsNothing);
+        expect(find.text('Unread alert two'), findsOneWidget);
+        expect(find.text('Cleared 1 read notification.'), findsOneWidget);
+        expect(find.text('1'), findsWidgets);
+      },
+    );
+  });
 
   group(
     'M11 screens at required mobile viewports (360x640 & 390x844 @ 1.3x)',
@@ -701,6 +889,16 @@ void main() {
               theme: AppTheme.light,
               home: const NotificationsScreen(),
             ),
+          );
+        },
+        verify: (tester, _) async {
+          await tester.tap(
+            find.byKey(const Key('notifications_clear_read_button')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('clear_read_notifications_dialog')),
+            findsOneWidget,
           );
         },
       );

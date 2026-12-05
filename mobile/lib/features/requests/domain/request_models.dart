@@ -31,12 +31,43 @@ String _statusDisplayLabel(String status) {
       return 'Completed';
     case 'closed':
       return 'Closed';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'rejected':
+      return 'Rejected';
     default:
       return status;
   }
 }
 
-/// Filter chips for the requester home screen mapped strictly to `openapi.yaml`
+/// Canonical workflow status enum mapped to backend `ServiceRequest.Status`.
+enum RequestStatus {
+  submitted(wireValue: 'submitted', label: 'Submitted'),
+  underReview(wireValue: 'under_review', label: 'Under review'),
+  assigned(wireValue: 'assigned', label: 'Assigned'),
+  inProgress(wireValue: 'in_progress', label: 'In progress'),
+  completed(wireValue: 'completed', label: 'Completed'),
+  closed(wireValue: 'closed', label: 'Closed'),
+  cancelled(wireValue: 'cancelled', label: 'Cancelled'),
+  rejected(wireValue: 'rejected', label: 'Rejected');
+
+  const RequestStatus({required this.wireValue, required this.label});
+
+  final String wireValue;
+  final String label;
+
+  static RequestStatus? tryFromWire(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    for (final item in values) {
+      if (item.wireValue == normalized) {
+        return item;
+      }
+    }
+    return null;
+  }
+}
+
+/// Filter chips for the requester home screen mapped strictly to
 /// `GET /api/v1/requests/?status=...` enum values.
 enum RequestStatusFilter {
   all(label: 'All', queryValue: null),
@@ -45,7 +76,9 @@ enum RequestStatusFilter {
   assigned(label: 'Assigned', queryValue: 'assigned'),
   inProgress(label: 'In progress', queryValue: 'in_progress'),
   completed(label: 'Completed', queryValue: 'completed'),
-  closed(label: 'Closed', queryValue: 'closed');
+  closed(label: 'Closed', queryValue: 'closed'),
+  cancelled(label: 'Cancelled', queryValue: 'cancelled'),
+  rejected(label: 'Rejected', queryValue: 'rejected');
 
   const RequestStatusFilter({required this.label, required this.queryValue});
 
@@ -259,6 +292,189 @@ class RequestUserBrief {
       Object.hash(id, email, firstName, lastName, fullName, role, rawRole);
 }
 
+/// Typed representation of `RequestComment` from `docs/api/openapi.yaml`.
+@immutable
+class RequestComment {
+  const RequestComment({
+    required this.id,
+    required this.authorId,
+    required this.authorName,
+    required this.authorRole,
+    required this.body,
+    required this.createdAt,
+    required this.updatedAt,
+    this.isEdited = false,
+    this.canEdit = false,
+    this.canDelete = false,
+  });
+
+  factory RequestComment.fromJson(Object? rawJson) {
+    final map = requireRequestJsonMap(rawJson);
+    final id = map['id'];
+    final body = map['body'];
+    final rawCreatedAt = map['created_at'];
+    if (id is! int || body is! String || rawCreatedAt is! String) {
+      throw invalidRequestPayloadException();
+    }
+    final createdAt = parseTimezoneAwareIso8601Utc(rawCreatedAt);
+    if (createdAt == null) {
+      throw invalidRequestPayloadException();
+    }
+    final updatedAt = _readOptionalUtcDateTime(map['updated_at']) ?? createdAt;
+    final authorRaw = map['author'];
+    int authorId = 0;
+    String authorName = 'User';
+    String authorRole = '';
+    if (authorRaw is Map) {
+      final authorMap = requireRequestJsonMap(authorRaw);
+      final rawAuthorId = authorMap['id'];
+      if (rawAuthorId is int) {
+        authorId = rawAuthorId;
+      }
+      final rawFullName = _readOptionalString(authorMap['full_name']);
+      if (rawFullName.isNotEmpty) {
+        authorName = rawFullName;
+      }
+      authorRole = _readOptionalString(authorMap['role']);
+    }
+
+    return RequestComment(
+      id: id,
+      authorId: authorId,
+      authorName: authorName,
+      authorRole: authorRole,
+      body: body.trim(),
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      isEdited: map['is_edited'] == true,
+      canEdit: map['can_edit'] == true,
+      canDelete: map['can_delete'] == true,
+    );
+  }
+
+  final int id;
+  final int authorId;
+  final String authorName;
+  final String authorRole;
+  final String body;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final bool isEdited;
+  final bool canEdit;
+  final bool canDelete;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is RequestComment &&
+        other.id == id &&
+        other.authorId == authorId &&
+        other.authorName == authorName &&
+        other.authorRole == authorRole &&
+        other.body == body &&
+        other.createdAt == createdAt &&
+        other.updatedAt == updatedAt &&
+        other.isEdited == isEdited &&
+        other.canEdit == canEdit &&
+        other.canDelete == canDelete;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    authorId,
+    authorName,
+    authorRole,
+    body,
+    createdAt,
+    updatedAt,
+    isEdited,
+    canEdit,
+    canDelete,
+  );
+}
+
+/// Shared filter & sort query parameters for Requester Home and Technician Jobs.
+@immutable
+class RequestListFilters {
+  const RequestListFilters({
+    this.search = '',
+    this.priority,
+    this.categoryId,
+    this.buildingId,
+    this.overdueOnly = false,
+    this.ordering = '-created_at',
+  });
+
+  final String search;
+  final String? priority;
+  final int? categoryId;
+  final int? buildingId;
+  final bool overdueOnly;
+  final String ordering;
+
+  static const String defaultOrdering = '-created_at';
+
+  int get activeFilterCount {
+    var count = 0;
+    if (priority != null && priority!.trim().isNotEmpty) count++;
+    if (categoryId != null) count++;
+    if (buildingId != null) count++;
+    if (overdueOnly) count++;
+    if (ordering.trim().isNotEmpty && ordering.trim() != defaultOrdering) {
+      count++;
+    }
+    return count;
+  }
+
+  bool get hasSearch => search.trim().isNotEmpty;
+
+  bool get hasAnyFilterOrSearch => hasSearch || activeFilterCount > 0;
+
+  RequestListFilters copyWith({
+    String? search,
+    String? priority,
+    bool clearPriority = false,
+    int? categoryId,
+    bool clearCategoryId = false,
+    int? buildingId,
+    bool clearBuildingId = false,
+    bool? overdueOnly,
+    String? ordering,
+  }) {
+    return RequestListFilters(
+      search: search ?? this.search,
+      priority: clearPriority ? null : (priority ?? this.priority),
+      categoryId: clearCategoryId ? null : (categoryId ?? this.categoryId),
+      buildingId: clearBuildingId ? null : (buildingId ?? this.buildingId),
+      overdueOnly: overdueOnly ?? this.overdueOnly,
+      ordering: ordering ?? this.ordering,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is RequestListFilters &&
+        other.search == search &&
+        other.priority == priority &&
+        other.categoryId == categoryId &&
+        other.buildingId == buildingId &&
+        other.overdueOnly == overdueOnly &&
+        other.ordering == ordering;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    search,
+    priority,
+    categoryId,
+    buildingId,
+    overdueOnly,
+    ordering,
+  );
+}
+
 /// Typed representation of `ServiceRequestList` from `docs/api/openapi.yaml`.
 @immutable
 class RequestSummary {
@@ -275,6 +491,9 @@ class RequestSummary {
     required this.technician,
     required this.createdAt,
     required this.updatedAt,
+    this.slaDueAt,
+    this.slaState,
+    this.rating,
   });
 
   factory RequestSummary.fromJson(Object? rawJson) {
@@ -318,6 +537,9 @@ class RequestSummary {
         ? null
         : RequestUserBrief.fromJson(rawTechnician);
 
+    final rawSlaState = _readOptionalString(map['sla_state']);
+    final rawRating = map['rating'];
+
     return RequestSummary(
       id: id,
       referenceNo: referenceNo.trim(),
@@ -331,6 +553,9 @@ class RequestSummary {
       technician: technician,
       createdAt: createdAt,
       updatedAt: updatedAt,
+      slaDueAt: _readOptionalUtcDateTime(map['sla_due_at']),
+      slaState: rawSlaState.isEmpty ? null : rawSlaState,
+      rating: rawRating is int ? rawRating : null,
     );
   }
 
@@ -346,6 +571,9 @@ class RequestSummary {
   final RequestUserBrief? technician;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final DateTime? slaDueAt;
+  final String? slaState;
+  final int? rating;
 
   /// Human-readable building and optional room summary for [RequestCard].
   String get locationText {
@@ -374,7 +602,10 @@ class RequestSummary {
         other.requester == requester &&
         other.technician == technician &&
         other.createdAt == createdAt &&
-        other.updatedAt == updatedAt;
+        other.updatedAt == updatedAt &&
+        other.slaDueAt == slaDueAt &&
+        other.slaState == slaState &&
+        other.rating == rating;
   }
 
   @override
@@ -391,6 +622,9 @@ class RequestSummary {
     technician,
     createdAt,
     updatedAt,
+    slaDueAt,
+    slaState,
+    rating,
   );
 }
 
@@ -594,23 +828,39 @@ class StatusHistoryEntry {
   final String note;
   final DateTime? createdAt;
 
-  /// Server records priority updates as a history entry with matching statuses.
-  bool get isPriorityChange => fromStatus.isNotEmpty && fromStatus == toStatus;
+  /// Server records in-place updates (priority, reassignment, detail edits)
+  /// as a history entry with matching non-empty statuses.
+  bool get isSameStatusUpdate =>
+      fromStatus.trim().isNotEmpty && fromStatus.trim() == toStatus.trim();
 
-  /// Human-readable timeline label; returns `"Priority changed"` when
-  /// [fromStatus] equals [toStatus].
+  /// Returns `true` when this history entry represents a priority update.
+  bool get isPriorityChange =>
+      isSameStatusUpdate && transitionLabel == 'Priority changed';
+
+  /// Human-readable timeline label derived from [fromStatus], [toStatus],
+  /// and [note].
   String get transitionLabel {
-    if (isPriorityChange) {
-      return 'Priority changed';
+    final from = fromStatus.trim();
+    final to = toStatus.trim();
+    if (from.isNotEmpty && from == to) {
+      final lowerNote = note.trim().toLowerCase();
+      if (lowerNote.startsWith('priority') ||
+          lowerNote.contains('priority changed')) {
+        return 'Priority changed';
+      }
+      if (lowerNote.startsWith('reassigned')) {
+        return 'Technician reassigned';
+      }
+      return 'Details updated';
     }
-    if (fromStatus.isEmpty && toStatus.isNotEmpty) {
-      return _statusDisplayLabel(toStatus);
+    if (from.isEmpty && to.isNotEmpty) {
+      return _statusDisplayLabel(to);
     }
-    if (fromStatus.isNotEmpty && toStatus.isEmpty) {
-      return _statusDisplayLabel(fromStatus);
+    if (from.isNotEmpty && to.isEmpty) {
+      return _statusDisplayLabel(from);
     }
-    if (fromStatus.isNotEmpty && toStatus.isNotEmpty) {
-      return '${_statusDisplayLabel(fromStatus)} → ${_statusDisplayLabel(toStatus)}';
+    if (from.isNotEmpty && to.isNotEmpty) {
+      return '${_statusDisplayLabel(from)} → ${_statusDisplayLabel(to)}';
     }
     return 'Status updated';
   }
@@ -661,20 +911,30 @@ class RequestDetail {
     required this.assignedBy,
     required this.reviewNote,
     required this.completionNotes,
+    this.resolutionReason = '',
     required this.assignedAt,
     required this.startedAt,
     required this.completedAt,
     required this.closedAt,
+    this.cancelledAt,
+    this.rejectedAt,
     required this.acknowledgedAt,
+    this.slaDueAt,
+    this.slaState,
+    this.rating,
+    this.ratingFeedback = '',
+    this.ratedAt,
     required this.createdAt,
     required this.updatedAt,
     List<RequestAttachment> attachments = const <RequestAttachment>[],
     List<WorkLogItem> workLogs = const <WorkLogItem>[],
     List<StatusHistoryEntry> statusHistory = const <StatusHistoryEntry>[],
+    List<RequestComment> comments = const <RequestComment>[],
     List<String> availableActions = const <String>[],
   }) : attachments = List<RequestAttachment>.unmodifiable(attachments),
        workLogs = List<WorkLogItem>.unmodifiable(workLogs),
        statusHistory = List<StatusHistoryEntry>.unmodifiable(statusHistory),
+       comments = List<RequestComment>.unmodifiable(comments),
        availableActions = List<String>.unmodifiable(availableActions);
 
   factory RequestDetail.fromJson(Object? rawJson) {
@@ -706,6 +966,8 @@ class RequestDetail {
     }
 
     final updatedAt = _readOptionalUtcDateTime(map['updated_at']) ?? createdAt;
+    final rawSlaState = _readOptionalString(map['sla_state']);
+    final rawRating = map['rating'];
 
     return RequestDetail(
       id: id,
@@ -722,11 +984,19 @@ class RequestDetail {
       assignedBy: _tryParseUserBrief(map['assigned_by']),
       reviewNote: _readOptionalString(map['review_note']),
       completionNotes: _readOptionalString(map['completion_notes']),
+      resolutionReason: _readOptionalString(map['resolution_reason']),
       assignedAt: _readOptionalUtcDateTime(map['assigned_at']),
       startedAt: _readOptionalUtcDateTime(map['started_at']),
       completedAt: _readOptionalUtcDateTime(map['completed_at']),
       closedAt: _readOptionalUtcDateTime(map['closed_at']),
+      cancelledAt: _readOptionalUtcDateTime(map['cancelled_at']),
+      rejectedAt: _readOptionalUtcDateTime(map['rejected_at']),
       acknowledgedAt: _readOptionalUtcDateTime(map['acknowledged_at']),
+      slaDueAt: _readOptionalUtcDateTime(map['sla_due_at']),
+      slaState: rawSlaState.isEmpty ? null : rawSlaState,
+      rating: rawRating is int ? rawRating : null,
+      ratingFeedback: _readOptionalString(map['rating_feedback']),
+      ratedAt: _readOptionalUtcDateTime(map['rated_at']),
       createdAt: createdAt,
       updatedAt: updatedAt,
       attachments: _parseTolerantList(
@@ -738,6 +1008,7 @@ class RequestDetail {
         map['status_history'],
         StatusHistoryEntry.fromJson,
       ),
+      comments: _parseTolerantList(map['comments'], RequestComment.fromJson),
       availableActions: _parseActionTokens(map['available_actions']),
     );
   }
@@ -756,16 +1027,25 @@ class RequestDetail {
   final RequestUserBrief? assignedBy;
   final String reviewNote;
   final String completionNotes;
+  final String resolutionReason;
   final DateTime? assignedAt;
   final DateTime? startedAt;
   final DateTime? completedAt;
   final DateTime? closedAt;
+  final DateTime? cancelledAt;
+  final DateTime? rejectedAt;
   final DateTime? acknowledgedAt;
+  final DateTime? slaDueAt;
+  final String? slaState;
+  final int? rating;
+  final String ratingFeedback;
+  final DateTime? ratedAt;
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<RequestAttachment> attachments;
   final List<WorkLogItem> workLogs;
   final List<StatusHistoryEntry> statusHistory;
+  final List<RequestComment> comments;
   final List<String> availableActions;
 
   /// Human-readable building and optional room summary.
@@ -779,9 +1059,6 @@ class RequestDetail {
     }
     return '${building.name} • ${activeRoom.name}';
   }
-
-  /// Returns `true` strictly when [actionToken] is present in [availableActions].
-  bool hasAction(String actionToken) => availableActions.contains(actionToken);
 
   /// Filters [attachments] matching [kind] in server order.
   List<RequestAttachment> attachmentsForKind(String kind) {

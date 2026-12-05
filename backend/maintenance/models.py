@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 import uuid
 
@@ -5,6 +6,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 
 def attachment_upload_to(instance, filename):
@@ -38,6 +40,8 @@ class ServiceRequest(models.Model):
         IN_PROGRESS = "in_progress", "In Progress"
         COMPLETED = "completed", "Completed"
         CLOSED = "closed", "Closed"
+        CANCELLED = "cancelled", "Cancelled"
+        REJECTED = "rejected", "Rejected"
 
     reference_no = models.CharField(max_length=20, unique=True)
     requester = models.ForeignKey(
@@ -94,7 +98,14 @@ class ServiceRequest(models.Model):
     completed_at = models.DateTimeField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    resolution_reason = models.TextField(blank=True, default="")
     completion_notes = models.TextField(blank=True, default="")
+    sla_due_at = models.DateTimeField(db_index=True)
+    rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    rating_feedback = models.TextField(blank=True, default="")
+    rated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -109,11 +120,24 @@ class ServiceRequest(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=Q(status__in=["submitted", "under_review"])
+                condition=~Q(
+                    status__in=["assigned", "in_progress", "completed", "closed"]
+                )
                 | Q(technician__isnull=False),
                 name="chk_sr_technician_required_when_assigned",
             ),
+            models.CheckConstraint(
+                condition=Q(rating__isnull=True) | (Q(rating__gte=1) & Q(rating__lte=5)),
+                name="chk_sr_rating_between_1_and_5",
+            ),
         ]
+
+    def save(self, *args, **kwargs):
+        if self.sla_due_at is None:
+            base = self.created_at or timezone.now()
+            hours = settings.SLA_TARGET_HOURS.get(self.priority, 72)
+            self.sla_due_at = base + timedelta(hours=hours)
+        super().save(*args, **kwargs)
 
     def clean(self):
         super().clean()
@@ -175,6 +199,31 @@ class WorkLog(models.Model):
 
     def __str__(self):
         return f"{self.request.reference_no} log by {self.technician}"
+
+
+class RequestComment(models.Model):
+    request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="request_comments",
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["request", "created_at"], name="idx_comment_request_created"),
+        ]
+
+    def __str__(self):
+        return f"{self.request.reference_no} comment by {self.author}"
 
 
 class StatusHistoryQuerySet(models.QuerySet):

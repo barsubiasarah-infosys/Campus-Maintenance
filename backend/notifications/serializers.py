@@ -24,3 +24,7 @@ class NotificationSerializer(serializers.ModelSerializer):
 
 class UnreadCountSerializer(serializers.Serializer):
     unread_count = serializers.IntegerField()
+
+
+class ClearReadResponseSerializer(serializers.Serializer):
+    deleted = serializers.IntegerField()

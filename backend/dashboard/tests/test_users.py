@@ -76,10 +76,27 @@ class UsersManagementViewsTests(TestCase):
                 "last_name": "Pass",
                 "role": User.Role.TECHNICIAN,
                 "temporary_password": "123",
+                "confirm_password": "123",
             },
         )
         self.assertEqual(weak_res.status_code, 200)
         self.assertFalse(User.objects.filter(email="weak@campusfix.test").exists())
+
+        # Mismatched confirm_password rejected
+        mismatch_res = self.client.post(
+            "/users/new/",
+            {
+                "email": "mismatch@campusfix.test",
+                "first_name": "Mismatch",
+                "last_name": "Pass",
+                "role": User.Role.TECHNICIAN,
+                "temporary_password": temp_password,
+                "confirm_password": "DifferentPassword2026!",
+            },
+        )
+        self.assertEqual(mismatch_res.status_code, 200)
+        self.assertContains(mismatch_res, "Passwords do not match.")
+        self.assertFalse(User.objects.filter(email="mismatch@campusfix.test").exists())
 
         # Forged invalid role rejected
         bad_role_res = self.client.post(
@@ -90,6 +107,7 @@ class UsersManagementViewsTests(TestCase):
                 "last_name": "Role",
                 "role": "superadmin",
                 "temporary_password": temp_password,
+                "confirm_password": temp_password,
             },
         )
         self.assertEqual(bad_role_res.status_code, 200)
@@ -106,6 +124,7 @@ class UsersManagementViewsTests(TestCase):
                 "phone": "09175551234",
                 "department": "HVAC Unit",
                 "temporary_password": temp_password,
+                "confirm_password": temp_password,
             },
             follow=True,
         )
@@ -136,6 +155,7 @@ class UsersManagementViewsTests(TestCase):
                 "last_name": "User",
                 "role": User.Role.REQUESTER,
                 "temporary_password": temp_password,
+                "confirm_password": temp_password,
             },
         )
         self.assertEqual(dup_res.status_code, 200)

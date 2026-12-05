@@ -1,8 +1,13 @@
+import 'dart:io';
+
+import 'package:campusfix/core/config/app_config.dart';
 import 'package:campusfix/core/theme/app_theme.dart';
 import 'package:campusfix/core/theme/app_tokens.dart';
 import 'package:campusfix/core/widgets/app_text_field.dart';
 import 'package:campusfix/core/widgets/photo_picker.dart';
 import 'package:campusfix/core/widgets/primary_button.dart';
+import 'package:campusfix/core/widgets/request_photo_gallery.dart';
+import 'package:campusfix/features/auth/data/server_address_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -483,5 +488,291 @@ void main() {
         expect(find.text('5 of 5'), findsOneWidget);
       },
     );
+
+    test(
+      'validateLocalPhoto and ImagePickerPhotoSource enforce > 0, <= 5 MB, and .jpg/.jpeg/.png/.webp extensions',
+      () async {
+        expect(
+          validateLocalPhoto(
+            path: '/tmp/ok.WEBP',
+            name: 'ok.WEBP',
+            sizeBytes: PhotoPicker.maxFileSizeBytes,
+          ),
+          isNull,
+        );
+        expect(
+          validateLocalPhoto(
+            path: '/tmp/ok.JPEG',
+            name: 'ok.JPEG',
+            sizeBytes: 1024,
+          ),
+          isNull,
+        );
+        expect(
+          validateLocalPhoto(
+            path: '/tmp/bad.gif',
+            name: 'bad.gif',
+            sizeBytes: 1024,
+          ),
+          contains('JPG, PNG, or WebP'),
+        );
+        expect(
+          validateLocalPhoto(
+            path: '/tmp/empty.png',
+            name: 'empty.png',
+            sizeBytes: 0,
+          ),
+          contains('empty'),
+        );
+        expect(
+          validateLocalPhoto(
+            path: '/tmp/oversized.jpg',
+            name: 'oversized.jpg',
+            sizeBytes: PhotoPicker.maxFileSizeBytes + 1,
+          ),
+          contains('5 MB'),
+        );
+
+        // Real disk file check + ImagePickerPhotoSource rejection
+        final tempDir = await Directory.systemTemp.createTemp(
+          'campusfix_photo_test_',
+        );
+        addTearDown(() => tempDir.delete(recursive: true));
+
+        final validFile = File('${tempDir.path}/valid.webp');
+        await validFile.writeAsBytes(List<int>.filled(256, 1));
+
+        final emptyFile = File('${tempDir.path}/zero.jpg');
+        await emptyFile.writeAsBytes(const <int>[]);
+
+        final fakePicker = _RecordingImagePicker();
+        final source = ImagePickerPhotoSource(picker: fakePicker);
+
+        fakePicker.nextResult = XFile(validFile.path);
+        final validPicked = await source.pickFromGallery();
+        expect(validPicked?.name, 'valid.webp');
+        expect(validPicked?.sizeBytes, 256);
+
+        fakePicker.nextResult = XFile(emptyFile.path);
+        await expectLater(
+          source.pickFromGallery(),
+          throwsA(isA<PhotoValidationException>()),
+        );
+
+        final oversizedSource = ImagePickerPhotoSource(
+          picker: fakePicker,
+          fileSizeReader: (_) async => PhotoPicker.maxFileSizeBytes + 50,
+        );
+        fakePicker.nextResult = XFile('/tmp/too_large.png');
+        await expectLater(
+          oversizedSource.pickFromGallery(),
+          throwsA(
+            isA<PhotoValidationException>().having(
+              (e) => e.message,
+              'message',
+              contains('5 MB'),
+            ),
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'PhotoPicker rejects > 5 MB and invalid extension photos locally with inline error and SnackBar',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final emitted = <List<PickedPhoto>>[];
+        late PickedPhoto nextCandidate;
+
+        final fakeSource = _FakePhotoSource(
+          onGallery: () async => nextCandidate,
+        );
+
+        await tester.pumpWidget(
+          _wrapWithProviders(
+            PhotoPicker(
+              maxPhotos: 5,
+              photoSource: fakeSource,
+              onChanged: emitted.add,
+            ),
+          ),
+        );
+
+        // 1. Invalid extension (.pdf)
+        nextCandidate = const PickedPhoto(
+          path: '/tmp/manual.pdf',
+          name: 'manual.pdf',
+          sizeBytes: 2048,
+        );
+        await tester.tap(find.text('Add photo'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Choose from gallery'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Unsupported file format. Choose a JPG, PNG, or WebP photo.'),
+          findsNWidgets(2), // Inline banner + SnackBar
+        );
+        expect(find.text('0 of 5'), findsOneWidget);
+        expect(emitted, isEmpty);
+
+        // 2. Oversized (> 5 MB)
+        nextCandidate = const PickedPhoto(
+          path: '/tmp/huge.jpg',
+          name: 'huge.jpg',
+          sizeBytes: PhotoPicker.maxFileSizeBytes + 100,
+        );
+        await tester.tap(find.text('Add photo'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Choose from gallery'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Photo exceeds the 5 MB size limit. Please choose a smaller image.',
+          ),
+          findsNWidgets(2), // Inline banner + SnackBar
+        );
+        expect(find.text('0 of 5'), findsOneWidget);
+        expect(emitted, isEmpty);
+      },
+    );
   });
+
+  group('resolveGalleryImageUrl and runtime ServerAddressStorage override', () {
+    test(
+      'resolves relative URLs against debug override or configured API base URL while preserving absolute URLs',
+      () {
+        expect(
+          resolveGalleryImageUrl(
+            '/media/requests/2026/12/leak.jpg',
+            apiBaseUrl: 'http://localhost:8000/api/v1',
+            debugOverrideUrl: 'http://192.168.43.131:8000/api/v1',
+            debugEnabled: true,
+          ),
+          'http://192.168.43.131:8000/media/requests/2026/12/leak.jpg',
+        );
+
+        // When debugEnabled is false (release), ignores debugOverrideUrl.
+        expect(
+          resolveGalleryImageUrl(
+            '/media/requests/2026/12/leak.jpg',
+            apiBaseUrl: 'https://api.campusfix.edu/api/v1',
+            debugOverrideUrl: 'http://192.168.43.131:8000/api/v1',
+            debugEnabled: false,
+          ),
+          'https://api.campusfix.edu/media/requests/2026/12/leak.jpg',
+        );
+
+        // Absolute http:// and https:// URLs pass through untouched!
+        expect(
+          resolveGalleryImageUrl(
+            'https://cdn.example.org/assets/photo_1.webp',
+            apiBaseUrl: 'http://localhost:8000/api/v1',
+            debugOverrideUrl: 'http://192.168.43.131:8000/api/v1',
+            debugEnabled: true,
+          ),
+          'https://cdn.example.org/assets/photo_1.webp',
+        );
+        expect(
+          resolveGalleryImageUrl(
+            'http://10.0.2.2:9000/media/photo_2.png',
+            apiBaseUrl: 'http://localhost:8000/api/v1',
+            debugOverrideUrl: 'http://192.168.43.131:8000/api/v1',
+            debugEnabled: true,
+          ),
+          'http://10.0.2.2:9000/media/photo_2.png',
+        );
+      },
+    );
+
+    testWidgets(
+      'RequestPhotoGallery and RequestPhotoViewerScreen resolve relative URLs against runtime ServerAddressStorage override',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final recordedUrls = <String>[];
+        final serverStore = ServerAddressStorage.inMemory(
+          initialUrl: 'http://192.168.88.25:8000/api/v1',
+        );
+
+        final recordingRenderer = _RecordingGalleryImageRenderer(recordedUrls);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              debugModeEnabledProvider.overrideWithValue(true),
+              serverAddressStorageProvider.overrideWithValue(serverStore),
+              galleryImageRendererProvider.overrideWithValue(recordingRenderer),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light,
+              home: const Scaffold(
+                body: SingleChildScrollView(
+                  child: RequestPhotoGallery(
+                    photos: <GalleryPhotoItem>[
+                      GalleryPhotoItem(
+                        id: 1,
+                        kind: 'evidence',
+                        imageUrl: '/media/requests/2026/12/rel_photo.jpg',
+                        uploadedByName: 'Andrea Cruz',
+                      ),
+                      GalleryPhotoItem(
+                        id: 2,
+                        kind: 'after',
+                        imageUrl: 'https://cdn.campusfix.edu/abs_photo.png',
+                        uploadedByName: 'Marco Santos',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          recordedUrls,
+          contains(
+            'http://192.168.88.25:8000/media/requests/2026/12/rel_photo.jpg',
+          ),
+        );
+        expect(
+          recordedUrls,
+          contains('https://cdn.campusfix.edu/abs_photo.png'),
+        );
+
+        // Open full-screen viewer for relative photo and verify resolved URL there too.
+        recordedUrls.clear();
+        await tester.tap(find.byKey(const Key('gallery_thumbnail_1')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('photo_fullscreen_viewer')),
+          findsOneWidget,
+        );
+        expect(
+          recordedUrls.last,
+          'http://192.168.88.25:8000/media/requests/2026/12/rel_photo.jpg',
+        );
+      },
+    );
+  });
+}
+
+class _RecordingGalleryImageRenderer implements GalleryImageRenderer {
+  _RecordingGalleryImageRenderer(this.recordedUrls);
+
+  final List<String> recordedUrls;
+
+  @override
+  Widget buildImage({
+    required BuildContext context,
+    required String imageUrl,
+    required BoxFit fit,
+    required WidgetBuilder onError,
+  }) {
+    recordedUrls.add(imageUrl);
+    return const SizedBox(width: 40, height: 40);
+  }
 }

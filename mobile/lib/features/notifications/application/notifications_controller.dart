@@ -104,6 +104,7 @@ class NotificationsListState {
     required this.nextUrl,
     this.isLoadingMore = false,
     this.isMarkingAllRead = false,
+    this.isClearingRead = false,
     this.loadMoreErrorMessage,
   }) : items = List<NotificationItem>.unmodifiable(items);
 
@@ -112,11 +113,14 @@ class NotificationsListState {
   final String? nextUrl;
   final bool isLoadingMore;
   final bool isMarkingAllRead;
+  final bool isClearingRead;
   final String? loadMoreErrorMessage;
 
   bool get hasMore => nextUrl != null && nextUrl!.trim().isNotEmpty;
 
   bool get hasUnreadInLoaded => items.any((item) => !item.isRead);
+
+  bool get hasReadInLoaded => items.any((item) => item.isRead);
 
   NotificationsListState copyWith({
     List<NotificationItem>? items,
@@ -125,6 +129,7 @@ class NotificationsListState {
     bool replaceNextUrl = false,
     bool? isLoadingMore,
     bool? isMarkingAllRead,
+    bool? isClearingRead,
     String? loadMoreErrorMessage,
     bool clearLoadMoreError = false,
   }) {
@@ -134,6 +139,7 @@ class NotificationsListState {
       nextUrl: replaceNextUrl ? nextUrl : (nextUrl ?? this.nextUrl),
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       isMarkingAllRead: isMarkingAllRead ?? this.isMarkingAllRead,
+      isClearingRead: isClearingRead ?? this.isClearingRead,
       loadMoreErrorMessage: clearLoadMoreError
           ? null
           : (loadMoreErrorMessage ?? this.loadMoreErrorMessage),
@@ -348,6 +354,96 @@ class NotificationsController extends AsyncNotifier<NotificationsListState> {
         latest.copyWith(isMarkingAllRead: false),
       );
       return _messageFromError(error);
+    }
+  }
+
+  /// Deletes a single notification (`DELETE notifications/{id}/`), removing it
+  /// from loaded state and decrementing [unreadNotificationsCountProvider] when
+  /// the deleted notification was unread.
+  Future<String?> deleteNotification(int id) async {
+    final current = state.asData?.value;
+    final target = current?.items.where((item) => item.id == id).firstOrNull;
+
+    try {
+      await ref.read(notificationsRepositoryProvider).deleteNotification(id);
+      final latest = state.asData?.value;
+      if (latest != null) {
+        final nextItems = <NotificationItem>[
+          for (final item in latest.items)
+            if (item.id != id) item,
+        ];
+        final nextCount = latest.totalCount > 0 ? latest.totalCount - 1 : 0;
+        state = AsyncData<NotificationsListState>(
+          latest.copyWith(items: nextItems, totalCount: nextCount),
+        );
+      }
+      if (target != null && !target.isRead) {
+        ref.read(unreadNotificationsCountProvider.notifier).decrement();
+      }
+      return null;
+    } on Object catch (error) {
+      return _messageFromError(error);
+    }
+  }
+
+  /// Deletes all read notifications (`DELETE notifications/clear-read/`) and
+  /// keeps the loaded list and unread badge count synchronized.
+  Future<({int? deletedCount, String? errorMessage})>
+  clearReadNotifications() async {
+    final current = state.asData?.value;
+    if (current == null || current.isClearingRead) {
+      return (deletedCount: null, errorMessage: null);
+    }
+
+    state = AsyncData<NotificationsListState>(
+      current.copyWith(isClearingRead: true),
+    );
+
+    try {
+      final repository = ref.read(notificationsRepositoryProvider);
+      final deleted = await repository.clearReadNotifications();
+      final generation = ++_generation;
+
+      try {
+        final firstPage = await repository.list(page: 1);
+        await ref.read(unreadNotificationsCountProvider.notifier).refresh();
+        if (generation == _generation) {
+          state = AsyncData<NotificationsListState>(
+            NotificationsListState(
+              items: _dedupeById(firstPage.results),
+              totalCount: firstPage.count,
+              nextUrl: firstPage.next,
+            ),
+          );
+        }
+      } on Object {
+        if (generation == _generation) {
+          final latest = state.asData?.value ?? current;
+          final unreadOnly = <NotificationItem>[
+            for (final item in latest.items)
+              if (!item.isRead) item,
+          ];
+          final nextTotal = (latest.totalCount - deleted).clamp(
+            unreadOnly.length,
+            latest.totalCount,
+          );
+          state = AsyncData<NotificationsListState>(
+            latest.copyWith(
+              items: unreadOnly,
+              totalCount: nextTotal,
+              isClearingRead: false,
+            ),
+          );
+        }
+      }
+
+      return (deletedCount: deleted, errorMessage: null);
+    } on Object catch (error) {
+      final latest = state.asData?.value ?? current;
+      state = AsyncData<NotificationsListState>(
+        latest.copyWith(isClearingRead: false),
+      );
+      return (deletedCount: null, errorMessage: _messageFromError(error));
     }
   }
 

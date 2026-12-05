@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_exception.dart';
-import '../../../core/network/paged_response.dart';
 import '../../../core/widgets/error_state.dart';
 import '../../auth/application/session_controller.dart';
 import '../../auth/application/session_state.dart';
@@ -11,125 +10,78 @@ import '../../requests/domain/request_models.dart';
 
 /// Three job tabs shown on the technician Jobs screen.
 ///
-/// `GET /api/v1/requests/?status=...` in `docs/api/openapi.yaml` accepts only
-/// a single status enum, so [TechnicianJobTab.done] merges `completed` and
-/// `closed` streams by `createdAt` descending.
+/// `GET /api/v1/requests/?status=...` supports comma-separated statuses, so
+/// [TechnicianJobTab.done] queries `?status=completed,closed` as a single
+/// server-paginated stream.
 enum TechnicianJobTab {
   assigned(
     keySuffix: 'assigned',
     label: 'Assigned',
-    singleStatusQuery: 'assigned',
+    statuses: <RequestStatus>[RequestStatus.assigned],
     emptyMessage: 'No assigned jobs right now',
   ),
   inProgress(
     keySuffix: 'in_progress',
     label: 'In progress',
-    singleStatusQuery: 'in_progress',
+    statuses: <RequestStatus>[RequestStatus.inProgress],
     emptyMessage: 'No jobs in progress',
   ),
   done(
     keySuffix: 'done',
     label: 'Done',
-    singleStatusQuery: null,
+    statuses: <RequestStatus>[
+      RequestStatus.completed,
+      RequestStatus.closed,
+    ],
     emptyMessage: 'No completed jobs yet',
   );
 
   const TechnicianJobTab({
     required this.keySuffix,
     required this.label,
-    required this.singleStatusQuery,
+    required this.statuses,
     required this.emptyMessage,
   });
 
   final String keySuffix;
   final String label;
-  final String? singleStatusQuery;
+  final List<RequestStatus> statuses;
   final String emptyMessage;
 }
 
-/// Deduplicates [input] by `id` and sorts strictly by `createdAt` descending
-/// (with `id` descending as a deterministic tie-breaker).
-List<RequestSummary> mergeRequestsByCreatedAtDesc(
-  Iterable<RequestSummary> input,
-) {
-  final byId = <int, RequestSummary>{};
-  for (final item in input) {
-    byId.putIfAbsent(item.id, () => item);
-  }
-  final merged = byId.values.toList(growable: false);
-  merged.sort((a, b) {
-    final createdCompare = b.createdAt.compareTo(a.createdAt);
-    if (createdCompare != 0) {
-      return createdCompare;
-    }
-    return b.id.compareTo(a.id);
-  });
-  return List<RequestSummary>.unmodifiable(merged);
-}
-
-/// Paginated state for the technician Jobs screen across single-status tabs
-/// (`assigned`, `in_progress`) and the merged `Done` tab (`completed` + `closed`).
+/// Paginated state for the technician Jobs screen across `Assigned`,
+/// `In progress`, and `Done` (`completed,closed`) server-paginated tabs.
 @immutable
 class TechnicianJobsState {
   TechnicianJobsState({
     required List<RequestSummary> items,
     required this.totalCount,
     required this.selectedTab,
+    this.filters = const RequestListFilters(),
     this.nextUrl,
-    List<RequestSummary> completedItems = const <RequestSummary>[],
-    List<RequestSummary> closedItems = const <RequestSummary>[],
-    this.completedNextUrl,
-    this.closedNextUrl,
-    this.completedCount = 0,
-    this.closedCount = 0,
     this.isLoadingMore = false,
     this.loadMoreErrorMessage,
-  }) : items = List<RequestSummary>.unmodifiable(items),
-       completedItems = List<RequestSummary>.unmodifiable(completedItems),
-       closedItems = List<RequestSummary>.unmodifiable(closedItems);
+  }) : items = List<RequestSummary>.unmodifiable(items);
 
   final List<RequestSummary> items;
   final int totalCount;
   final TechnicianJobTab selectedTab;
-
-  /// Single-stream `next` URL used by `assigned` and `in_progress` tabs.
+  final RequestListFilters filters;
   final String? nextUrl;
-
-  /// Per-stream buffers and `next` URLs used by the merged `Done` tab.
-  final List<RequestSummary> completedItems;
-  final List<RequestSummary> closedItems;
-  final String? completedNextUrl;
-  final String? closedNextUrl;
-  final int completedCount;
-  final int closedCount;
-
   final bool isLoadingMore;
   final String? loadMoreErrorMessage;
 
-  bool get hasMore {
-    if (selectedTab == TechnicianJobTab.done) {
-      return _hasUrl(completedNextUrl) || _hasUrl(closedNextUrl);
-    }
-    return _hasUrl(nextUrl);
-  }
+  bool get hasMore => nextUrl != null && nextUrl!.trim().isNotEmpty;
 
-  static bool _hasUrl(String? value) =>
-      value != null && value.trim().isNotEmpty;
+  int get activeFilterCount => filters.activeFilterCount;
 
   TechnicianJobsState copyWith({
     List<RequestSummary>? items,
     int? totalCount,
     TechnicianJobTab? selectedTab,
+    RequestListFilters? filters,
     String? nextUrl,
     bool replaceNextUrl = false,
-    List<RequestSummary>? completedItems,
-    List<RequestSummary>? closedItems,
-    String? completedNextUrl,
-    bool replaceCompletedNextUrl = false,
-    String? closedNextUrl,
-    bool replaceClosedNextUrl = false,
-    int? completedCount,
-    int? closedCount,
     bool? isLoadingMore,
     String? loadMoreErrorMessage,
     bool clearLoadMoreError = false,
@@ -138,17 +90,8 @@ class TechnicianJobsState {
       items: items ?? this.items,
       totalCount: totalCount ?? this.totalCount,
       selectedTab: selectedTab ?? this.selectedTab,
+      filters: filters ?? this.filters,
       nextUrl: replaceNextUrl ? nextUrl : (nextUrl ?? this.nextUrl),
-      completedItems: completedItems ?? this.completedItems,
-      closedItems: closedItems ?? this.closedItems,
-      completedNextUrl: replaceCompletedNextUrl
-          ? completedNextUrl
-          : (completedNextUrl ?? this.completedNextUrl),
-      closedNextUrl: replaceClosedNextUrl
-          ? closedNextUrl
-          : (closedNextUrl ?? this.closedNextUrl),
-      completedCount: completedCount ?? this.completedCount,
-      closedCount: closedCount ?? this.closedCount,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       loadMoreErrorMessage: clearLoadMoreError
           ? null
@@ -181,13 +124,57 @@ final selectedTechnicianJobTabProvider =
       SelectedTechnicianJobTabNotifier.new,
     );
 
+/// Active search, filter, and sort state for the technician Jobs screen.
+class TechnicianListFiltersNotifier extends Notifier<RequestListFilters> {
+  @override
+  RequestListFilters build() {
+    ref.watch(
+      sessionControllerProvider.select(
+        (s) => s is SessionAuthenticated ? s.user.id : null,
+      ),
+    );
+    return const RequestListFilters();
+  }
+
+  void setSearch(String query) {
+    final trimmed = query.trim();
+    if (state.search != trimmed) {
+      state = state.copyWith(search: trimmed);
+    }
+  }
+
+  void applyFilters(RequestListFilters next) {
+    if (state != next) {
+      state = next;
+    }
+  }
+
+  void clearFilters() {
+    final cleared = RequestListFilters(search: state.search);
+    if (state != cleared) {
+      state = cleared;
+    }
+  }
+
+  void clearAll() {
+    if (state != const RequestListFilters()) {
+      state = const RequestListFilters();
+    }
+  }
+}
+
+final technicianListFiltersProvider =
+    NotifierProvider<TechnicianListFiltersNotifier, RequestListFilters>(
+      TechnicianListFiltersNotifier.new,
+    );
+
 /// Injectable clock for relative age labels on technician job cards.
 final technicianNowProvider = Provider<DateTime Function()>((ref) {
   return DateTime.now;
 });
 
 /// Riverpod [AsyncNotifier] managing the technician Jobs tabs (`Assigned`,
-/// `In progress`, and the merged `Done` pager over `completed` + `closed`).
+/// `In progress`, and `Done` via `?status=completed,closed`).
 class TechnicianJobsController extends AsyncNotifier<TechnicianJobsState> {
   int _generation = 0;
   bool _loadMoreInFlight = false;
@@ -207,23 +194,27 @@ class TechnicianJobsController extends AsyncNotifier<TechnicianJobsState> {
       ),
     );
     final selectedTab = ref.watch(selectedTechnicianJobTabProvider);
+    final filters = ref.watch(technicianListFiltersProvider);
     final repository = ref.watch(requestsRepositoryProvider);
 
     return _fetchInitialTabState(
       repository: repository,
       selectedTab: selectedTab,
+      filters: filters,
       generation: generation,
     );
   }
 
-  /// Switches to [tab] and awaits the fresh load when changing tabs.
-  Future<void> setTab(TechnicianJobTab tab) async {
-    final currentTab = ref.read(selectedTechnicianJobTabProvider);
-    if (currentTab == tab) {
-      return;
-    }
-    ref.read(selectedTechnicianJobTabProvider.notifier).select(tab);
-    await future;
+  void setSearch(String query) {
+    ref.read(technicianListFiltersProvider.notifier).setSearch(query);
+  }
+
+  void applyFilters(RequestListFilters next) {
+    ref.read(technicianListFiltersProvider.notifier).applyFilters(next);
+  }
+
+  void clearFilters() {
+    ref.read(technicianListFiltersProvider.notifier).clearFilters();
   }
 
   /// Retries initial load from an [ErrorState].
@@ -231,12 +222,14 @@ class TechnicianJobsController extends AsyncNotifier<TechnicianJobsState> {
     _loadMoreInFlight = false;
     final generation = ++_generation;
     final selectedTab = ref.read(selectedTechnicianJobTabProvider);
+    final filters = ref.read(technicianListFiltersProvider);
     state = const AsyncLoading<TechnicianJobsState>();
 
     try {
       final loaded = await _fetchInitialTabState(
         repository: ref.read(requestsRepositoryProvider),
         selectedTab: selectedTab,
+        filters: filters,
         generation: generation,
       );
       if (generation != _generation) return;
@@ -247,18 +240,19 @@ class TechnicianJobsController extends AsyncNotifier<TechnicianJobsState> {
     }
   }
 
-  /// Pull-to-refresh: reloads page 1 for the active tab (or page 1 of both
-  /// `completed` and `closed` when on `Done`).
+  /// Pull-to-refresh: reloads page 1 for the active tab.
   Future<void> refresh() async {
     _loadMoreInFlight = false;
     final generation = ++_generation;
     final selectedTab = ref.read(selectedTechnicianJobTabProvider);
+    final filters = ref.read(technicianListFiltersProvider);
     final previousData = state.asData?.value;
 
     try {
       final loaded = await _fetchInitialTabState(
         repository: ref.read(requestsRepositoryProvider),
         selectedTab: selectedTab,
+        filters: filters,
         generation: generation,
       );
       if (generation != _generation) return;
@@ -278,10 +272,7 @@ class TechnicianJobsController extends AsyncNotifier<TechnicianJobsState> {
     }
   }
 
-  /// Loads the next page for the active tab.
-  ///
-  /// On `Done`, advances whichever of `completed` and/or `closed` still has a
-  /// non-null `next` URL and merges all loaded items by `createdAt` descending.
+  /// Loads the next page for the active tab using the server-provided `next` URL.
   Future<void> loadMore() async {
     if (_loadMoreInFlight) {
       return;
@@ -299,80 +290,9 @@ class TechnicianJobsController extends AsyncNotifier<TechnicianJobsState> {
     );
 
     try {
-      final repository = ref.read(requestsRepositoryProvider);
-      if (current.selectedTab == TechnicianJobTab.done) {
-        await _loadMoreDone(
-          repository: repository,
-          current: current,
-          generation: generation,
-        );
-      } else {
-        await _loadMoreSingleStatus(
-          repository: repository,
-          current: current,
-          generation: generation,
-        );
-      }
-    } finally {
-      if (generation == _generation) {
-        _loadMoreInFlight = false;
-      }
-    }
-  }
-
-  Future<TechnicianJobsState> _fetchInitialTabState({
-    required RequestsRepository repository,
-    required TechnicianJobTab selectedTab,
-    required int generation,
-  }) async {
-    if (selectedTab == TechnicianJobTab.done) {
-      final pages = await Future.wait<PagedResponse<RequestSummary>>(
-        <Future<PagedResponse<RequestSummary>>>[
-          repository.list(status: 'completed', page: 1),
-          repository.list(status: 'closed', page: 1),
-        ],
-      );
-      final completedPage = pages[0];
-      final closedPage = pages[1];
-      final completedItems = _dedupePreserveOrder(completedPage.results);
-      final closedItems = _dedupePreserveOrder(closedPage.results);
-      final merged = mergeRequestsByCreatedAtDesc(<RequestSummary>[
-        ...completedItems,
-        ...closedItems,
-      ]);
-
-      return TechnicianJobsState(
-        items: merged,
-        totalCount: completedPage.count + closedPage.count,
-        selectedTab: selectedTab,
-        completedItems: completedItems,
-        closedItems: closedItems,
-        completedNextUrl: _normalizeUrl(completedPage.next),
-        closedNextUrl: _normalizeUrl(closedPage.next),
-        completedCount: completedPage.count,
-        closedCount: closedPage.count,
-      );
-    }
-
-    final firstPage = await repository.list(
-      status: selectedTab.singleStatusQuery,
-      page: 1,
-    );
-    return TechnicianJobsState(
-      items: _dedupePreserveOrder(firstPage.results),
-      totalCount: firstPage.count,
-      selectedTab: selectedTab,
-      nextUrl: _normalizeUrl(firstPage.next),
-    );
-  }
-
-  Future<void> _loadMoreSingleStatus({
-    required RequestsRepository repository,
-    required TechnicianJobsState current,
-    required int generation,
-  }) async {
-    try {
-      final nextPage = await repository.listFromUrl(current.nextUrl!);
+      final nextPage = await ref
+          .read(requestsRepositoryProvider)
+          .listFromUrl(current.nextUrl!);
       if (generation != _generation) return;
 
       final merged = _dedupePreserveOrder(<RequestSummary>[
@@ -397,90 +317,35 @@ class TechnicianJobsController extends AsyncNotifier<TechnicianJobsState> {
           loadMoreErrorMessage: _messageFromError(error),
         ),
       );
+    } finally {
+      if (generation == _generation) {
+        _loadMoreInFlight = false;
+      }
     }
   }
 
-  Future<void> _loadMoreDone({
+  Future<TechnicianJobsState> _fetchInitialTabState({
     required RequestsRepository repository,
-    required TechnicianJobsState current,
+    required TechnicianJobTab selectedTab,
+    required RequestListFilters filters,
     required int generation,
   }) async {
-    var updatedCompleted = current.completedItems;
-    var updatedClosed = current.closedItems;
-    var updatedCompletedNext = current.completedNextUrl;
-    var updatedClosedNext = current.closedNextUrl;
-    var updatedCompletedCount = current.completedCount;
-    var updatedClosedCount = current.closedCount;
-    Object? firstError;
-
-    final fetchCompleted =
-        updatedCompletedNext != null && updatedCompletedNext.isNotEmpty
-        ? repository
-              .listFromUrl(updatedCompletedNext)
-              .then<Object?>((page) => page, onError: (Object error) => error)
-        : null;
-    final fetchClosed =
-        updatedClosedNext != null && updatedClosedNext.isNotEmpty
-        ? repository
-              .listFromUrl(updatedClosedNext)
-              .then<Object?>((page) => page, onError: (Object error) => error)
-        : null;
-
-    if (fetchCompleted != null) {
-      final result = await fetchCompleted;
-      if (result is PagedResponse<RequestSummary>) {
-        updatedCompleted = _dedupePreserveOrder(<RequestSummary>[
-          ...updatedCompleted,
-          ...result.results,
-        ]);
-        updatedCompletedNext = _normalizeUrl(result.next);
-        updatedCompletedCount = result.count;
-      } else if (result != null) {
-        firstError ??= result;
-      }
-    }
-
-    if (fetchClosed != null) {
-      final result = await fetchClosed;
-      if (result is PagedResponse<RequestSummary>) {
-        updatedClosed = _dedupePreserveOrder(<RequestSummary>[
-          ...updatedClosed,
-          ...result.results,
-        ]);
-        updatedClosedNext = _normalizeUrl(result.next);
-        updatedClosedCount = result.count;
-      } else if (result != null) {
-        firstError ??= result;
-      }
-    }
-
-    if (generation != _generation) {
-      return;
-    }
-
-    final merged = mergeRequestsByCreatedAtDesc(<RequestSummary>[
-      ...updatedCompleted,
-      ...updatedClosed,
-    ]);
-
-    state = AsyncData<TechnicianJobsState>(
-      current.copyWith(
-        items: merged,
-        totalCount: updatedCompletedCount + updatedClosedCount,
-        completedItems: updatedCompleted,
-        closedItems: updatedClosed,
-        completedNextUrl: updatedCompletedNext,
-        replaceCompletedNextUrl: true,
-        closedNextUrl: updatedClosedNext,
-        replaceClosedNextUrl: true,
-        completedCount: updatedCompletedCount,
-        closedCount: updatedClosedCount,
-        isLoadingMore: false,
-        loadMoreErrorMessage: firstError == null
-            ? null
-            : _messageFromError(firstError),
-        clearLoadMoreError: firstError == null,
-      ),
+    final firstPage = await repository.list(
+      statuses: selectedTab.statuses,
+      search: filters.search,
+      priority: filters.priority,
+      categoryId: filters.categoryId,
+      buildingId: filters.buildingId,
+      overdueOnly: filters.overdueOnly,
+      ordering: filters.ordering,
+      page: 1,
+    );
+    return TechnicianJobsState(
+      items: _dedupePreserveOrder(firstPage.results),
+      totalCount: firstPage.count,
+      selectedTab: selectedTab,
+      filters: filters,
+      nextUrl: _normalizeUrl(firstPage.next),
     );
   }
 

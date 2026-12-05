@@ -221,6 +221,8 @@ class ReportsAndHealthAPITests(APITestCase):
                 "in_progress": 0,
                 "completed": 0,
                 "closed": 0,
+                "cancelled": 0,
+                "rejected": 0,
             },
         )
 

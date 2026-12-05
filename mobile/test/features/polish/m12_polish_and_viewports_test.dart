@@ -167,6 +167,12 @@ class _PolishNotificationsRepository implements NotificationsRepository {
 
   @override
   Future<int> getUnreadCount() async => 1;
+
+  @override
+  Future<void> deleteNotification(int id) async {}
+
+  @override
+  Future<int> clearReadNotifications() async => 0;
 }
 
 RequestDetail _sampleDetail({

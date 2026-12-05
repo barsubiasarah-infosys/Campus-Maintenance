@@ -80,6 +80,7 @@ class FakeAuthRepository implements AuthRepository {
   Future<PasswordChangeResult> Function({
     required String oldPassword,
     required String newPassword,
+    required String confirmPassword,
   })?
   onChangePassword;
 
@@ -92,8 +93,11 @@ class FakeAuthRepository implements AuthRepository {
       <
         ({String firstName, String lastName, String phone, String department})
       >[];
-  final List<({String oldPassword, String newPassword})> changePasswordCalls =
-      <({String oldPassword, String newPassword})>[];
+  final List<
+    ({String oldPassword, String newPassword, String confirmPassword})
+  >
+  changePasswordCalls =
+      <({String oldPassword, String newPassword, String confirmPassword})>[];
   int fetchCurrentUserCalls = 0;
   int logoutCalls = 0;
 
@@ -186,10 +190,12 @@ class FakeAuthRepository implements AuthRepository {
   Future<PasswordChangeResult> changePassword({
     required String oldPassword,
     required String newPassword,
+    required String confirmPassword,
   }) {
     changePasswordCalls.add((
       oldPassword: oldPassword,
       newPassword: newPassword,
+      confirmPassword: confirmPassword,
     ));
     final handler = onChangePassword;
     if (handler == null) {
@@ -197,7 +203,11 @@ class FakeAuthRepository implements AuthRepository {
         'FakeAuthRepository.onChangePassword was not configured',
       );
     }
-    return handler(oldPassword: oldPassword, newPassword: newPassword);
+    return handler(
+      oldPassword: oldPassword,
+      newPassword: newPassword,
+      confirmPassword: confirmPassword,
+    );
   }
 
   @override

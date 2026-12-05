@@ -1,12 +1,19 @@
+from datetime import timedelta
+
+from django.conf import settings
 from django.contrib import admin
+from django.db import transaction
+from django.utils import timezone
 
 from .models import (
     ReferenceCounter,
     RequestAttachment,
+    RequestComment,
     ServiceRequest,
     StatusHistory,
     WorkLog,
 )
+from .services import next_reference_no
 
 
 class RequestAttachmentInline(admin.TabularInline):
@@ -53,6 +60,16 @@ class ServiceRequestAdmin(admin.ModelAdmin):
     readonly_fields = ("reference_no", "created_at", "updated_at")
     inlines = [RequestAttachmentInline, WorkLogInline, StatusHistoryInline]
 
+    def save_model(self, request, obj, form, change):
+        with transaction.atomic():
+            if not obj.reference_no:
+                obj.reference_no = next_reference_no()
+            if not obj.sla_due_at:
+                base = obj.created_at or timezone.now()
+                hours = settings.SLA_TARGET_HOURS.get(obj.priority, 72)
+                obj.sla_due_at = base + timedelta(hours=hours)
+            super().save_model(request, obj, form, change)
+
 
 @admin.register(ReferenceCounter)
 class ReferenceCounterAdmin(admin.ModelAdmin):
@@ -71,6 +88,12 @@ class RequestAttachmentAdmin(admin.ModelAdmin):
 class WorkLogAdmin(admin.ModelAdmin):
     list_display = ("request", "technician", "created_at")
     search_fields = ("request__reference_no", "technician__email", "notes")
+
+
+@admin.register(RequestComment)
+class RequestCommentAdmin(admin.ModelAdmin):
+    list_display = ("request", "author", "created_at", "updated_at")
+    search_fields = ("request__reference_no", "author__email", "body")
 
 
 @admin.register(StatusHistory)

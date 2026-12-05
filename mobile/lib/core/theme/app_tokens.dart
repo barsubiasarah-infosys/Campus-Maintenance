@@ -36,6 +36,14 @@ abstract final class AppColors {
     background: Color(0xFFE2E8F0),
     foreground: Color(0xFF334155),
   );
+  static const TokenColorPair statusCancelled = TokenColorPair(
+    background: Color(0xFFF1F5F9),
+    foreground: Color(0xFF475569),
+  );
+  static const TokenColorPair statusRejected = TokenColorPair(
+    background: Color(0xFFFEE2E2),
+    foreground: Color(0xFF991B1B),
+  );
 
   static const TokenColorPair alertSuccess = TokenColorPair(
     background: Color(0xFFDCFCE7),
@@ -133,6 +141,8 @@ class CampusFixTokens extends ThemeExtension<CampusFixTokens> {
     required this.statusInProgress,
     required this.statusCompleted,
     required this.statusClosed,
+    this.statusCancelled = AppColors.statusCancelled,
+    this.statusRejected = AppColors.statusRejected,
     required this.alertSuccess,
     required this.alertWarning,
     required this.alertDanger,
@@ -159,6 +169,8 @@ class CampusFixTokens extends ThemeExtension<CampusFixTokens> {
     statusInProgress: AppColors.statusInProgress,
     statusCompleted: AppColors.statusCompleted,
     statusClosed: AppColors.statusClosed,
+    statusCancelled: AppColors.statusCancelled,
+    statusRejected: AppColors.statusRejected,
     alertSuccess: AppColors.alertSuccess,
     alertWarning: AppColors.alertWarning,
     alertDanger: AppColors.alertDanger,
@@ -185,6 +197,8 @@ class CampusFixTokens extends ThemeExtension<CampusFixTokens> {
   final TokenColorPair statusInProgress;
   final TokenColorPair statusCompleted;
   final TokenColorPair statusClosed;
+  final TokenColorPair statusCancelled;
+  final TokenColorPair statusRejected;
 
   final TokenColorPair alertSuccess;
   final TokenColorPair alertWarning;
@@ -209,6 +223,10 @@ class CampusFixTokens extends ThemeExtension<CampusFixTokens> {
         return statusCompleted;
       case 'closed':
         return statusClosed;
+      case 'cancelled':
+        return statusCancelled;
+      case 'rejected':
+        return statusRejected;
       default:
         return statusSubmitted;
     }
@@ -247,6 +265,8 @@ class CampusFixTokens extends ThemeExtension<CampusFixTokens> {
     TokenColorPair? statusInProgress,
     TokenColorPair? statusCompleted,
     TokenColorPair? statusClosed,
+    TokenColorPair? statusCancelled,
+    TokenColorPair? statusRejected,
     TokenColorPair? alertSuccess,
     TokenColorPair? alertWarning,
     TokenColorPair? alertDanger,
@@ -272,6 +292,8 @@ class CampusFixTokens extends ThemeExtension<CampusFixTokens> {
       statusInProgress: statusInProgress ?? this.statusInProgress,
       statusCompleted: statusCompleted ?? this.statusCompleted,
       statusClosed: statusClosed ?? this.statusClosed,
+      statusCancelled: statusCancelled ?? this.statusCancelled,
+      statusRejected: statusRejected ?? this.statusRejected,
       alertSuccess: alertSuccess ?? this.alertSuccess,
       alertWarning: alertWarning ?? this.alertWarning,
       alertDanger: alertDanger ?? this.alertDanger,
@@ -322,6 +344,16 @@ class CampusFixTokens extends ThemeExtension<CampusFixTokens> {
         t,
       ),
       statusClosed: TokenColorPair.lerp(statusClosed, other.statusClosed, t),
+      statusCancelled: TokenColorPair.lerp(
+        statusCancelled,
+        other.statusCancelled,
+        t,
+      ),
+      statusRejected: TokenColorPair.lerp(
+        statusRejected,
+        other.statusRejected,
+        t,
+      ),
       alertSuccess: TokenColorPair.lerp(alertSuccess, other.alertSuccess, t),
       alertWarning: TokenColorPair.lerp(alertWarning, other.alertWarning, t),
       alertDanger: TokenColorPair.lerp(alertDanger, other.alertDanger, t),

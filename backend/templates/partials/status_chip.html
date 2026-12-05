@@ -1,4 +1,4 @@
-{# Inputs: status (submitted|under_review|assigned|in_progress|completed|closed or None), label (optional display override). #}
+{# Inputs: status (submitted|under_review|assigned|in_progress|completed|closed|cancelled|rejected or None), label (optional display override). #}
 {% if status is None or status == "" %}
   <span class="text-sm text-muted">—</span>
 {% elif status == "submitted" %}
@@ -24,6 +24,14 @@
 {% elif status == "closed" %}
   <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-closed-bg text-status-closed-text">
     {{ label|default:"Closed" }}
+  </span>
+{% elif status == "cancelled" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-cancelled-bg text-status-cancelled-text">
+    {{ label|default:"Cancelled" }}
+  </span>
+{% elif status == "rejected" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-rejected-bg text-status-rejected-text">
+    {{ label|default:"Rejected" }}
   </span>
 {% else %}
   <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-submitted-bg text-status-submitted-text">

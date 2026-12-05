@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from accounts.models import User
 from accounts.serializers import UserBriefSerializer
 from facilities.models import Building, Category, Room
 from facilities.serializers import (
@@ -9,11 +10,16 @@ from facilities.serializers import (
 )
 from maintenance.models import (
     RequestAttachment,
+    RequestComment,
     ServiceRequest,
     StatusHistory,
     WorkLog,
 )
-from maintenance.services import available_actions
+from maintenance.services import (
+    TERMINAL_STATUSES,
+    available_actions,
+    compute_sla_state,
+)
 
 
 class RequestAttachmentSerializer(serializers.ModelSerializer):
@@ -64,6 +70,84 @@ class WorkLogCreateSerializer(serializers.Serializer):
     notes = serializers.CharField(trim_whitespace=True)
 
 
+class WorkLogUpdateSerializer(serializers.Serializer):
+    notes = serializers.CharField(trim_whitespace=True)
+
+
+class CommentAuthorSerializer(serializers.ModelSerializer):
+    full_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ("id", "full_name", "role")
+        read_only_fields = fields
+
+    def get_full_name(self, obj) -> str:
+        return obj.get_full_name().strip() or obj.email
+
+
+class RequestCommentSerializer(serializers.ModelSerializer):
+    author = CommentAuthorSerializer(read_only=True)
+    is_edited = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RequestComment
+        fields = (
+            "id",
+            "request",
+            "author",
+            "body",
+            "created_at",
+            "updated_at",
+            "is_edited",
+            "can_edit",
+            "can_delete",
+        )
+        read_only_fields = fields
+
+    def _get_request_status(self, obj):
+        parent = self.context.get("parent_request")
+        if parent is not None and parent.pk == obj.request_id:
+            return parent.status
+        return obj.request.status
+
+    def get_is_edited(self, obj) -> bool:
+        return bool(obj.updated_at and obj.created_at and obj.updated_at > obj.created_at)
+
+    def get_can_edit(self, obj) -> bool:
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        req_status = self._get_request_status(obj)
+        return obj.author_id == user.id and req_status not in TERMINAL_STATUSES
+
+    def get_can_delete(self, obj) -> bool:
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        req_status = self._get_request_status(obj)
+        if user.role == User.Role.ADMIN:
+            return req_status != ServiceRequest.Status.CLOSED
+        return obj.author_id == user.id and req_status not in TERMINAL_STATUSES
+
+
+class RequestCommentWriteSerializer(serializers.Serializer):
+    body = serializers.CharField(max_length=2000, trim_whitespace=True)
+
+
+class ReasonActionSerializer(serializers.Serializer):
+    reason = serializers.CharField(trim_whitespace=True)
+
+
+class ReassignActionSerializer(serializers.Serializer):
+    technician_id = serializers.IntegerField()
+    reason = serializers.CharField(trim_whitespace=True)
+
+
 class StatusHistorySerializer(serializers.ModelSerializer):
     changed_by = UserBriefSerializer(read_only=True)
 
@@ -87,6 +171,7 @@ class ServiceRequestListSerializer(serializers.ModelSerializer):
     room = RoomSerializer(read_only=True)
     requester = UserBriefSerializer(read_only=True)
     technician = UserBriefSerializer(read_only=True)
+    sla_state = serializers.SerializerMethodField()
 
     class Meta:
         model = ServiceRequest
@@ -101,10 +186,16 @@ class ServiceRequestListSerializer(serializers.ModelSerializer):
             "room",
             "requester",
             "technician",
+            "sla_due_at",
+            "sla_state",
+            "rating",
             "created_at",
             "updated_at",
         )
         read_only_fields = fields
+
+    def get_sla_state(self, obj) -> str:
+        return compute_sla_state(obj)
 
 
 class ServiceRequestDetailSerializer(serializers.ModelSerializer):
@@ -114,9 +205,11 @@ class ServiceRequestDetailSerializer(serializers.ModelSerializer):
     requester = UserBriefSerializer(read_only=True)
     technician = UserBriefSerializer(read_only=True)
     assigned_by = UserBriefSerializer(read_only=True)
+    sla_state = serializers.SerializerMethodField()
     attachments = RequestAttachmentSerializer(many=True, read_only=True)
     work_logs = WorkLogSerializer(many=True, read_only=True)
     status_history = StatusHistorySerializer(many=True, read_only=True)
+    comments = RequestCommentSerializer(many=True, read_only=True)
     available_actions = serializers.SerializerMethodField()
 
     class Meta:
@@ -141,14 +234,26 @@ class ServiceRequestDetailSerializer(serializers.ModelSerializer):
             "completed_at",
             "closed_at",
             "acknowledged_at",
+            "cancelled_at",
+            "rejected_at",
+            "resolution_reason",
+            "sla_due_at",
+            "sla_state",
+            "rating",
+            "rating_feedback",
+            "rated_at",
             "created_at",
             "updated_at",
             "attachments",
             "work_logs",
             "status_history",
+            "comments",
             "available_actions",
         )
         read_only_fields = fields
+
+    def get_sla_state(self, obj) -> str:
+        return compute_sla_state(obj)
 
     def get_available_actions(self, obj) -> list[str]:
         request = self.context.get("request")
@@ -237,3 +342,21 @@ class SetPriorityActionSerializer(serializers.Serializer):
 
 class OptionalNoteSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AcknowledgeActionSerializer(serializers.Serializer):
+    note = serializers.CharField(required=False, allow_blank=True, default="")
+    rating = serializers.IntegerField(
+        min_value=1,
+        max_value=5,
+        required=False,
+        allow_null=True,
+        default=None,
+    )
+    rating_feedback = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_blank=True,
+        default="",
+        trim_whitespace=True,
+    )

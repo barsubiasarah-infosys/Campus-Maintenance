@@ -38,14 +38,21 @@ def authenticate_for_api(email, password):
     return user, token, expires_at
 
 
-def change_user_password(user, *, old_password, new_password):
+def change_user_password(user, *, old_password, new_password, confirm_password=None):
+    errors = {}
     if not user.check_password(old_password):
-        raise ValidationError({"old_password": ["Current password is incorrect."]})
+        errors["old_password"] = ["Current password is incorrect."]
+
+    if confirm_password is not None and new_password != confirm_password:
+        errors["confirm_password"] = ["Passwords do not match."]
 
     try:
         validate_password(new_password, user=user)
     except DjangoValidationError as exc:
-        raise ValidationError({"new_password": list(exc.messages)})
+        errors["new_password"] = list(exc.messages)
+
+    if errors:
+        raise ValidationError(errors)
 
     with transaction.atomic():
         user.set_password(new_password)

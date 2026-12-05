@@ -59,8 +59,9 @@
     </div>
 
     {% if not is_edit %}
-      <div class="pt-2 border-t border-border">
+      <div class="pt-2 border-t border-border space-y-4">
         {% include "partials/form_field.html" with field=form.temporary_password %}
+        {% include "partials/form_field.html" with field=form.confirm_password %}
       </div>
     {% endif %}
 

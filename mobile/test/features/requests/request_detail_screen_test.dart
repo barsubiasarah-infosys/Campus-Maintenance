@@ -70,6 +70,13 @@ class _DetailTestRequestsRepository implements RequestsRepository {
   @override
   Future<PagedResponse<RequestSummary>> list({
     String? status,
+    List<RequestStatus>? statuses,
+    String? search,
+    String? priority,
+    int? categoryId,
+    int? buildingId,
+    bool overdueOnly = false,
+    String? ordering,
     int? page,
   }) async {
     return PagedResponse<RequestSummary>(
@@ -104,7 +111,22 @@ class _DetailTestRequestsRepository implements RequestsRepository {
   }
 
   @override
-  Future<RequestDetail> acknowledge({required int id, String? note}) {
+  Future<RequestDetail> acknowledge({
+    required int id,
+    String? note,
+    int? rating,
+    String? ratingFeedback,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> cancelRequest(int id, {required String reason}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> reopenRequest(int id, {required String reason}) {
     throw UnimplementedError();
   }
 
@@ -119,10 +141,23 @@ class _DetailTestRequestsRepository implements RequestsRepository {
   }
 
   @override
+  Future<WorkLogItem> updateWorkLog({
+    required int requestId,
+    required int logId,
+    required String notes,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteWorkLog({required int requestId, required int logId}) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<RequestDetail> completeWork({
     required int id,
     required String completionNotes,
-    String? note,
   }) {
     throw UnimplementedError();
   }
@@ -132,6 +167,39 @@ class _DetailTestRequestsRepository implements RequestsRepository {
     required int requestId,
     required PickedPhoto photo,
     required String kind,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteAttachment({
+    required int requestId,
+    required int attachmentId,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestComment> createComment({
+    required int requestId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestComment> updateComment({
+    required int requestId,
+    required int commentId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteComment({
+    required int requestId,
+    required int commentId,
   }) {
     throw UnimplementedError();
   }
@@ -466,8 +534,39 @@ void main() {
         StatusTimeline.labelForTransition(
           fromStatus: 'assigned',
           toStatus: 'assigned',
+          note: 'Priority changed from medium to urgent.',
         ),
         'Priority changed',
+      );
+      expect(
+        StatusTimeline.labelForTransition(
+          fromStatus: 'assigned',
+          toStatus: 'assigned',
+          note: 'Reassigned to Marco Santos.',
+        ),
+        'Technician reassigned',
+      );
+      expect(
+        StatusTimeline.labelForTransition(
+          fromStatus: 'submitted',
+          toStatus: 'submitted',
+          note: 'Updated title and room.',
+        ),
+        'Details updated',
+      );
+      expect(
+        StatusTimeline.labelForTransition(
+          fromStatus: 'under_review',
+          toStatus: 'rejected',
+        ),
+        'Under review → Rejected',
+      );
+      expect(
+        StatusTimeline.labelForTransition(
+          fromStatus: 'submitted',
+          toStatus: 'cancelled',
+        ),
+        'Submitted → Cancelled',
       );
       expect(
         StatusTimeline.formatManilaTimestamp(

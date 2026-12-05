@@ -14,11 +14,20 @@ from facilities.models import Building, Category, Room
 from maintenance.models import (
     ReferenceCounter,
     RequestAttachment,
+    RequestComment,
     ServiceRequest,
     StatusHistory,
     WorkLog,
 )
-from maintenance.services import create_request, set_priority, transition_request
+from maintenance.services import (
+    acknowledge_request,
+    cancel_request,
+    create_comment,
+    create_request,
+    reject_request,
+    set_priority,
+    transition_request,
+)
 from notifications.models import Notification
 
 DEMO_CATEGORIES = [
@@ -146,11 +155,11 @@ DEMO_REQUEST_SPECS = [
     ("Wall-mounted speaker static during playback", "IT Equipment", "LIB", 3, "low", "under_review", False),
     ("Classroom window latch fails to lock securely", "Classroom", "SCI", 2, "medium", "under_review", False),
     ("Loose handrail bracket on stairwell landing", "Building/Structure", "ENG", 1, "high", "under_review", False),
-    ("Signage directory frame glass has hairline crack", "Other", "ADM", 0, "low", "under_review", False),
+    ("Signage directory frame glass has hairline crack", "Other", "ADM", 0, "low", "rejected", False),
     ("Emergency exit sign lamp stays dim on battery check", "Electrical", "LIB", 2, "urgent", "submitted", False),
     ("Floor drain cover missing in chemistry wash bay", "Plumbing", "SCI", 1, "high", "submitted", False),
     ("Three lecture chairs have detached writing tablets", "Classroom", "ENG", 2, "medium", "submitted", False),
-    ("Bulletin board cork surface peeling near entrance", "Other", "LIB", 0, "low", "submitted", False),
+    ("Bulletin board cork surface peeling near entrance", "Other", "LIB", 0, "low", "cancelled", False),
 ]
 
 KIND_BG_COLORS = {
@@ -248,6 +257,7 @@ class Command(BaseCommand):
             if attachment.file:
                 attachment.file.delete(save=False)
         Notification.objects.all().delete()
+        RequestComment.objects.all().delete()
         WorkLog.objects.all().delete()
         RequestAttachment.objects.all().delete()
         models.QuerySet.delete(StatusHistory.objects.all())
@@ -317,6 +327,7 @@ class Command(BaseCommand):
 
     def _seed_requests(self, users, categories, buildings, rooms_by_building):
         if ServiceRequest.objects.exists():
+            self._backfill_phase34_demo_data(users)
             return ServiceRequest.objects.count()
 
         rng = random.Random(20261116)
@@ -333,6 +344,8 @@ class Command(BaseCommand):
 
         status_rank = {
             ServiceRequest.Status.SUBMITTED: 0,
+            ServiceRequest.Status.CANCELLED: 0,
+            ServiceRequest.Status.REJECTED: 1,
             ServiceRequest.Status.UNDER_REVIEW: 1,
             ServiceRequest.Status.ASSIGNED: 2,
             ServiceRequest.Status.IN_PROGRESS: 3,
@@ -379,6 +392,17 @@ class Command(BaseCommand):
             target_level = status_rank[target_status]
             step_time = created_at
 
+            if target_status == ServiceRequest.Status.CANCELLED:
+                step_time = step_time + timedelta(hours=rng.randint(1, 3))
+                req = cancel_request(
+                    requester,
+                    req,
+                    "Issue was resolved by department staff before inspection.",
+                    at=step_time,
+                )
+                created_count += 1
+                continue
+
             if target_level >= 1:
                 step_time = step_time + timedelta(hours=rng.randint(2, 6))
                 req = transition_request(
@@ -388,6 +412,17 @@ class Command(BaseCommand):
                     note="Verified location and scope with department.",
                     at=step_time,
                 )
+
+            if target_status == ServiceRequest.Status.REJECTED:
+                step_time = step_time + timedelta(hours=rng.randint(1, 3))
+                req = reject_request(
+                    admin,
+                    req,
+                    "Duplicate submission already covered under an active building ticket.",
+                    at=step_time,
+                )
+                created_count += 1
+                continue
 
             if idx in (2, 10) and target_level >= 1:
                 step_time = step_time + timedelta(minutes=30)
@@ -419,6 +454,19 @@ class Command(BaseCommand):
                     note="Arrived on site and started inspection.",
                     at=step_time,
                 )
+                if idx % 3 == 0:
+                    create_comment(
+                        tech,
+                        req,
+                        "On site now — inspecting the reported component and confirming spare parts.",
+                        at=step_time + timedelta(minutes=15),
+                    )
+                    create_comment(
+                        requester,
+                        req,
+                        "Thank you for the quick response. The room is unlocked until 5 PM.",
+                        at=step_time + timedelta(minutes=20),
+                    )
                 _attach_photo(
                     req,
                     kind=RequestAttachment.Kind.BEFORE,
@@ -458,20 +506,81 @@ class Command(BaseCommand):
 
             if target_level >= 5:
                 step_time = step_time + timedelta(hours=rng.randint(2, 12))
-                closer = requester if ack_by_requester else admin
                 close_note = (
                     "Confirmed issue is resolved. Thank you."
                     if ack_by_requester
                     else "Verified completion during routine facility walk-through."
                 )
-                req = transition_request(
-                    req,
-                    ServiceRequest.Status.CLOSED,
-                    closer,
-                    note=close_note,
-                    at=step_time,
-                )
+                if ack_by_requester:
+                    rating_choices = [5, 4, 5, 3, 4, 5, 2, 1]
+                    feedback_by_rating = {
+                        5: "Fast, thorough repair — everything works cleanly.",
+                        4: "Good repair overall and courteous technician.",
+                        3: "Issue resolved satisfactorily.",
+                        2: "Resolved, though turnaround took longer than expected.",
+                        1: "Repair took too long and required follow-up.",
+                    }
+                    rating_val = rating_choices[idx % len(rating_choices)]
+                    req = acknowledge_request(
+                        req,
+                        requester,
+                        note=close_note,
+                        rating=rating_val,
+                        rating_feedback=feedback_by_rating[rating_val],
+                        at=step_time,
+                    )
+                else:
+                    req = transition_request(
+                        req,
+                        ServiceRequest.Status.CLOSED,
+                        admin,
+                        note=close_note,
+                        at=step_time,
+                    )
 
             created_count += 1
 
         return created_count
+
+    def _backfill_phase34_demo_data(self, users):
+        admin = users["admin@campusfix.test"]
+        if not RequestComment.objects.exists():
+            open_reqs = list(
+                ServiceRequest.objects.filter(
+                    status__in=[
+                        ServiceRequest.Status.ASSIGNED,
+                        ServiceRequest.Status.IN_PROGRESS,
+                        ServiceRequest.Status.UNDER_REVIEW,
+                    ]
+                )
+                .select_related("requester", "technician")
+                .order_by("id")[:6]
+            )
+            for req in open_reqs:
+                create_comment(
+                    admin,
+                    req,
+                    "Coordinating schedule with the building custodian for access.",
+                )
+                if req.technician is not None:
+                    create_comment(
+                        req.technician,
+                        req,
+                        "Parts are ready; heading over shortly to complete the inspection.",
+                    )
+
+        if not ServiceRequest.objects.filter(rating__isnull=False).exists():
+            closed_acked = list(
+                ServiceRequest.objects.filter(
+                    status=ServiceRequest.Status.CLOSED,
+                    acknowledged_at__isnull=False,
+                ).order_by("id")[:10]
+            )
+            rating_choices = [5, 4, 5, 3, 4, 5, 2, 5, 4, 1]
+            for idx, req in enumerate(closed_acked):
+                rating_val = rating_choices[idx % len(rating_choices)]
+                ServiceRequest.objects.filter(pk=req.pk).update(
+                    rating=rating_val,
+                    rating_feedback="Verified resolution and rated service quality.",
+                    rated_at=req.acknowledged_at or req.closed_at or timezone.now(),
+                )

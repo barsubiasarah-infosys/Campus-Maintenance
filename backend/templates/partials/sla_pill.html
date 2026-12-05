@@ -1,0 +1,28 @@
+{# Inputs: state (overdue|at_risk|on_track|met|breached|not_applicable or None). #}
+{% if state == "overdue" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-alert-error-bg text-alert-error-text">
+    Overdue
+  </span>
+{% elif state == "at_risk" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-under-review-bg text-status-under-review-text">
+    At Risk
+  </span>
+{% elif state == "on_track" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-assigned-bg text-status-assigned-text">
+    On Track
+  </span>
+{% elif state == "met" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-status-completed-bg text-status-completed-text">
+    SLA Met
+  </span>
+{% elif state == "breached" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-alert-error-bg text-alert-error-text">
+    SLA Breached
+  </span>
+{% elif state == "not_applicable" %}
+  <span class="inline-flex items-center rounded-pill px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-bg text-muted">
+    N/A
+  </span>
+{% else %}
+  <span class="text-xs text-muted">—</span>
+{% endif %}

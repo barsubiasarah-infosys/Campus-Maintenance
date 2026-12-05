@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models.functions import Lower
 
 
 class Building(models.Model):
@@ -8,6 +9,12 @@ class Building(models.Model):
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="uniq_building_name_ci",
+            ),
+        ]
 
     def clean(self):
         super().clean()
@@ -44,6 +51,11 @@ class Room(models.Model):
                 fields=["building", "name"],
                 name="uniq_room_building_name",
             ),
+            models.UniqueConstraint(
+                "building",
+                Lower("name"),
+                name="uniq_room_building_name_ci",
+            ),
         ]
 
     def clean(self):
@@ -71,6 +83,12 @@ class Category(models.Model):
     class Meta:
         verbose_name_plural = "categories"
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="uniq_category_name_ci",
+            ),
+        ]
 
     def clean(self):
         super().clean()

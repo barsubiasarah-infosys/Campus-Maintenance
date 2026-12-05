@@ -106,6 +106,16 @@ int parseUnreadCount(Object? rawJson) {
   return rawCount;
 }
 
+/// Parses `{"deleted": N}` returned by `DELETE /api/v1/notifications/clear-read/`.
+int parseDeletedCount(Object? rawJson) {
+  final map = _requireMap(rawJson);
+  final rawDeleted = map['deleted'];
+  if (rawDeleted is! int || rawDeleted < 0) {
+    throw _invalidPayload();
+  }
+  return rawDeleted;
+}
+
 Map<String, dynamic> _requireMap(Object? raw) {
   if (raw is Map<String, dynamic>) {
     return raw;

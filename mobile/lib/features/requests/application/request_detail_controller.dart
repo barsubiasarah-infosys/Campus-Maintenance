@@ -127,12 +127,21 @@ class RequestDetailController extends AsyncNotifier<RequestDetail> {
   /// Updates both the detail state and the requester list on success, and
   /// refreshes server state automatically if the server reports a stale
   /// status/permission error (`invalid_transition`, `permission_denied`, `not_found`).
-  Future<RequestActionOutcome> acknowledge({String? note}) async {
+  Future<RequestActionOutcome> acknowledge({
+    String? note,
+    int? rating,
+    String? ratingFeedback,
+  }) async {
     final generation = _generation;
     try {
       final updated = await ref
           .read(requestsRepositoryProvider)
-          .acknowledge(id: requestId, note: note);
+          .acknowledge(
+            id: requestId,
+            note: note,
+            rating: rating,
+            ratingFeedback: ratingFeedback,
+          );
       if (generation == _generation) {
         applyUpdatedDetail(updated);
       }
@@ -183,6 +192,233 @@ class RequestDetailController extends AsyncNotifier<RequestDetail> {
       await ref
           .read(requestsRepositoryProvider)
           .addWorkLog(id: requestId, notes: trimmed);
+      await refresh();
+      return RequestActionOutcome(
+        succeeded: true,
+        updatedDetail: state.asData?.value,
+      );
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Cancels a `submitted` or `under_review` request (`POST requests/{id}/cancel/`).
+  Future<RequestActionOutcome> cancelRequest({required String reason}) async {
+    final trimmed = reason.trim();
+    if (trimmed.isEmpty) {
+      return const RequestActionOutcome(
+        succeeded: false,
+        errorMessage: 'Enter a reason for cancelling this request.',
+      );
+    }
+
+    final generation = _generation;
+    try {
+      final updated = await ref
+          .read(requestsRepositoryProvider)
+          .cancelRequest(requestId, reason: trimmed);
+      if (generation == _generation) {
+        applyUpdatedDetail(updated);
+      }
+      return RequestActionOutcome(succeeded: true, updatedDetail: updated);
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Reopens/disputes a `completed` request (`POST requests/{id}/reopen/`).
+  Future<RequestActionOutcome> reopenRequest({required String reason}) async {
+    final trimmed = reason.trim();
+    if (trimmed.isEmpty) {
+      return const RequestActionOutcome(
+        succeeded: false,
+        errorMessage: 'Enter a reason for reopening this request.',
+      );
+    }
+
+    final generation = _generation;
+    try {
+      final updated = await ref
+          .read(requestsRepositoryProvider)
+          .reopenRequest(requestId, reason: trimmed);
+      if (generation == _generation) {
+        applyUpdatedDetail(updated);
+      }
+      return RequestActionOutcome(succeeded: true, updatedDetail: updated);
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Deletes an attachment (`DELETE requests/{requestId}/attachments/{attachmentId}/`)
+  /// and refreshes request detail.
+  Future<RequestActionOutcome> deleteAttachment({
+    required int attachmentId,
+  }) async {
+    try {
+      await ref
+          .read(requestsRepositoryProvider)
+          .deleteAttachment(requestId: requestId, attachmentId: attachmentId);
+      _invalidateRequestLists();
+      await refresh();
+      return RequestActionOutcome(
+        succeeded: true,
+        updatedDetail: state.asData?.value,
+      );
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Updates an existing work log entry (`PATCH requests/{requestId}/worklogs/{logId}/`)
+  /// and refreshes request detail.
+  Future<RequestActionOutcome> updateWorkLog({
+    required int logId,
+    required String notes,
+  }) async {
+    final trimmed = notes.trim();
+    if (trimmed.isEmpty) {
+      return const RequestActionOutcome(
+        succeeded: false,
+        errorMessage: 'Enter your work notes before saving.',
+      );
+    }
+
+    try {
+      await ref
+          .read(requestsRepositoryProvider)
+          .updateWorkLog(requestId: requestId, logId: logId, notes: trimmed);
+      await refresh();
+      return RequestActionOutcome(
+        succeeded: true,
+        updatedDetail: state.asData?.value,
+      );
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Deletes an existing work log entry (`DELETE requests/{requestId}/worklogs/{logId}/`)
+  /// and refreshes request detail.
+  Future<RequestActionOutcome> deleteWorkLog({required int logId}) async {
+    try {
+      await ref
+          .read(requestsRepositoryProvider)
+          .deleteWorkLog(requestId: requestId, logId: logId);
+      await refresh();
+      return RequestActionOutcome(
+        succeeded: true,
+        updatedDetail: state.asData?.value,
+      );
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Creates a discussion comment (`POST requests/{id}/comments/`) and
+  /// refreshes request detail.
+  Future<RequestActionOutcome> createComment({required String body}) async {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) {
+      return const RequestActionOutcome(
+        succeeded: false,
+        errorMessage: 'Enter a comment before sending.',
+      );
+    }
+
+    try {
+      await ref
+          .read(requestsRepositoryProvider)
+          .createComment(requestId: requestId, body: trimmed);
+      await refresh();
+      return RequestActionOutcome(
+        succeeded: true,
+        updatedDetail: state.asData?.value,
+      );
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Updates an existing comment (`PATCH requests/{id}/comments/{cid}/`) and
+  /// refreshes request detail.
+  Future<RequestActionOutcome> updateComment({
+    required int commentId,
+    required String body,
+  }) async {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) {
+      return const RequestActionOutcome(
+        succeeded: false,
+        errorMessage: 'Enter a comment before saving.',
+      );
+    }
+
+    try {
+      await ref
+          .read(requestsRepositoryProvider)
+          .updateComment(
+            requestId: requestId,
+            commentId: commentId,
+            body: trimmed,
+          );
+      await refresh();
+      return RequestActionOutcome(
+        succeeded: true,
+        updatedDetail: state.asData?.value,
+      );
+    } on Object catch (error) {
+      final message = mapRequesterActionError(error);
+      if (shouldRefreshAfterActionError(error)) {
+        _invalidateRequestLists();
+        await refresh();
+      }
+      return RequestActionOutcome(succeeded: false, errorMessage: message);
+    }
+  }
+
+  /// Deletes a comment (`DELETE requests/{id}/comments/{cid}/`) and
+  /// refreshes request detail.
+  Future<RequestActionOutcome> deleteComment({required int commentId}) async {
+    try {
+      await ref
+          .read(requestsRepositoryProvider)
+          .deleteComment(requestId: requestId, commentId: commentId);
       await refresh();
       return RequestActionOutcome(
         succeeded: true,

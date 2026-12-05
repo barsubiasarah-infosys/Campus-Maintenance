@@ -15,6 +15,10 @@ abstract interface class NotificationsRepository {
   Future<int> markAllRead();
 
   Future<int> getUnreadCount();
+
+  Future<void> deleteNotification(int id);
+
+  Future<int> clearReadNotifications();
 }
 
 /// Production [NotificationsRepository] backed by M2's [ApiClient].
@@ -58,6 +62,19 @@ class ApiNotificationsRepository implements NotificationsRepository {
       'notifications/unread-count/',
     );
     return parseUnreadCount(response.data);
+  }
+
+  @override
+  Future<void> deleteNotification(int id) async {
+    await apiClient.delete<Object?>('notifications/$id/');
+  }
+
+  @override
+  Future<int> clearReadNotifications() async {
+    final response = await apiClient.delete<Object?>(
+      'notifications/clear-read/',
+    );
+    return parseDeletedCount(response.data);
   }
 }
 

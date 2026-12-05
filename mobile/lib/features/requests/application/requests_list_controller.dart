@@ -16,6 +16,7 @@ class RequestsListState {
     required this.totalCount,
     required this.nextUrl,
     required this.selectedFilter,
+    this.filters = const RequestListFilters(),
     this.isLoadingMore = false,
     this.loadMoreErrorMessage,
   }) : items = List<RequestSummary>.unmodifiable(items);
@@ -24,10 +25,13 @@ class RequestsListState {
   final int totalCount;
   final String? nextUrl;
   final RequestStatusFilter selectedFilter;
+  final RequestListFilters filters;
   final bool isLoadingMore;
   final String? loadMoreErrorMessage;
 
   bool get hasMore => nextUrl != null && nextUrl!.isNotEmpty;
+
+  int get activeFilterCount => filters.activeFilterCount;
 
   RequestsListState copyWith({
     List<RequestSummary>? items,
@@ -35,6 +39,7 @@ class RequestsListState {
     String? nextUrl,
     bool replaceNextUrl = false,
     RequestStatusFilter? selectedFilter,
+    RequestListFilters? filters,
     bool? isLoadingMore,
     String? loadMoreErrorMessage,
     bool clearLoadMoreError = false,
@@ -44,6 +49,7 @@ class RequestsListState {
       totalCount: totalCount ?? this.totalCount,
       nextUrl: replaceNextUrl ? nextUrl : (nextUrl ?? this.nextUrl),
       selectedFilter: selectedFilter ?? this.selectedFilter,
+      filters: filters ?? this.filters,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       loadMoreErrorMessage: clearLoadMoreError
           ? null
@@ -78,6 +84,50 @@ final selectedRequestStatusFilterProvider =
       SelectedRequestStatusFilterNotifier.new,
     );
 
+/// Active search, filter, and sort state for the requester home screen.
+class RequesterListFiltersNotifier extends Notifier<RequestListFilters> {
+  @override
+  RequestListFilters build() {
+    ref.watch(
+      sessionControllerProvider.select(
+        (s) => s is SessionAuthenticated ? s.user.id : null,
+      ),
+    );
+    return const RequestListFilters();
+  }
+
+  void setSearch(String query) {
+    final trimmed = query.trim();
+    if (state.search != trimmed) {
+      state = state.copyWith(search: trimmed);
+    }
+  }
+
+  void applyFilters(RequestListFilters next) {
+    if (state != next) {
+      state = next;
+    }
+  }
+
+  void clearFilters() {
+    final cleared = RequestListFilters(search: state.search);
+    if (state != cleared) {
+      state = cleared;
+    }
+  }
+
+  void clearAll() {
+    if (state != const RequestListFilters()) {
+      state = const RequestListFilters();
+    }
+  }
+}
+
+final requesterListFiltersProvider =
+    NotifierProvider<RequesterListFiltersNotifier, RequestListFilters>(
+      RequesterListFiltersNotifier.new,
+    );
+
 /// Riverpod [AsyncNotifier] managing first-page fetch, status filtering,
 /// deduplicated `next`-URL pagination, and pull-to-refresh.
 class RequestsListController extends AsyncNotifier<RequestsListState> {
@@ -100,10 +150,17 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
       ),
     );
     final selectedFilter = ref.watch(selectedRequestStatusFilterProvider);
+    final filters = ref.watch(requesterListFiltersProvider);
     final repository = ref.watch(requestsRepositoryProvider);
 
     final firstPage = await repository.list(
       status: selectedFilter.queryValue,
+      search: filters.search,
+      priority: filters.priority,
+      categoryId: filters.categoryId,
+      buildingId: filters.buildingId,
+      overdueOnly: filters.overdueOnly,
+      ordering: filters.ordering,
       page: 1,
     );
     if (generation != _generation) {
@@ -113,6 +170,7 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
         totalCount: firstPage.count,
         nextUrl: firstPage.next,
         selectedFilter: selectedFilter,
+        filters: filters,
       );
     }
 
@@ -121,17 +179,20 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
       totalCount: firstPage.count,
       nextUrl: firstPage.next,
       selectedFilter: selectedFilter,
+      filters: filters,
     );
   }
 
-  /// Selects a new status filter and reloads from page 1.
-  Future<void> setFilter(RequestStatusFilter filter) async {
-    final currentFilter = ref.read(selectedRequestStatusFilterProvider);
-    if (currentFilter == filter) {
-      return;
-    }
-    ref.read(selectedRequestStatusFilterProvider.notifier).select(filter);
-    await future;
+  void setSearch(String query) {
+    ref.read(requesterListFiltersProvider.notifier).setSearch(query);
+  }
+
+  void applyFilters(RequestListFilters next) {
+    ref.read(requesterListFiltersProvider.notifier).applyFilters(next);
+  }
+
+  void clearFilters() {
+    ref.read(requesterListFiltersProvider.notifier).clearFilters();
   }
 
   /// Retries initial page-1 load from an [ErrorState].
@@ -139,12 +200,22 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
     _loadMoreInFlight = false;
     final generation = ++_generation;
     final selectedFilter = ref.read(selectedRequestStatusFilterProvider);
+    final filters = ref.read(requesterListFiltersProvider);
     state = const AsyncLoading<RequestsListState>();
 
     try {
       final firstPage = await ref
           .read(requestsRepositoryProvider)
-          .list(status: selectedFilter.queryValue, page: 1);
+          .list(
+            status: selectedFilter.queryValue,
+            search: filters.search,
+            priority: filters.priority,
+            categoryId: filters.categoryId,
+            buildingId: filters.buildingId,
+            overdueOnly: filters.overdueOnly,
+            ordering: filters.ordering,
+            page: 1,
+          );
       if (generation != _generation) return;
       state = AsyncData<RequestsListState>(
         RequestsListState(
@@ -152,6 +223,7 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
           totalCount: firstPage.count,
           nextUrl: firstPage.next,
           selectedFilter: selectedFilter,
+          filters: filters,
         ),
       );
     } on Object catch (error, stackTrace) {
@@ -167,12 +239,22 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
     _loadMoreInFlight = false;
     final generation = ++_generation;
     final selectedFilter = ref.read(selectedRequestStatusFilterProvider);
+    final filters = ref.read(requesterListFiltersProvider);
     final previousData = state.asData?.value;
 
     try {
       final firstPage = await ref
           .read(requestsRepositoryProvider)
-          .list(status: selectedFilter.queryValue, page: 1);
+          .list(
+            status: selectedFilter.queryValue,
+            search: filters.search,
+            priority: filters.priority,
+            categoryId: filters.categoryId,
+            buildingId: filters.buildingId,
+            overdueOnly: filters.overdueOnly,
+            ordering: filters.ordering,
+            page: 1,
+          );
       if (generation != _generation) return;
       state = AsyncData<RequestsListState>(
         RequestsListState(
@@ -180,6 +262,7 @@ class RequestsListController extends AsyncNotifier<RequestsListState> {
           totalCount: firstPage.count,
           nextUrl: firstPage.next,
           selectedFilter: selectedFilter,
+          filters: filters,
         ),
       );
     } on Object catch (error, stackTrace) {

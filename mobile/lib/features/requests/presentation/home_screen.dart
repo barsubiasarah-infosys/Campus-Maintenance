@@ -12,6 +12,7 @@ import '../../../core/widgets/request_card.dart';
 import '../../../core/widgets/skeleton_list.dart';
 import '../application/requests_list_controller.dart';
 import '../domain/request_models.dart';
+import 'request_list_filter_bar.dart';
 
 /// Requester home screen (`Requests` tab) with status filter chips,
 /// paginated request cards, pull-to-refresh, offline advisory banner,
@@ -22,6 +23,7 @@ class RequesterHomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selectedFilter = ref.watch(selectedRequestStatusFilterProvider);
+    final filters = ref.watch(requesterListFiltersProvider);
     final listAsync = ref.watch(requestsListControllerProvider);
     final tokens = context.tokens;
 
@@ -52,6 +54,20 @@ class RequesterHomeScreen extends ConsumerWidget {
         child: Column(
           children: <Widget>[
             const OfflineBanner(),
+            RequestSearchAndFilterBar(
+              filters: filters,
+              searchKeyPrefix: 'requester',
+              onSearchChanged: (query) {
+                ref
+                    .read(requestsListControllerProvider.notifier)
+                    .setSearch(query);
+              },
+              onApplyFilters: (next) {
+                ref
+                    .read(requestsListControllerProvider.notifier)
+                    .applyFilters(next);
+              },
+            ),
             _StatusFilterBar(
               selectedFilter: selectedFilter,
               onSelected: (filter) {
@@ -214,16 +230,20 @@ class _RequestsListContent extends ConsumerWidget {
               hasScrollBody: false,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.s32 * 2),
-                child: selectedFilter == RequestStatusFilter.all
+                child:
+                    selectedFilter == RequestStatusFilter.all &&
+                        !listState.filters.hasAnyFilterOrSearch
                     ? EmptyState(
                         icon: Icons.inbox_outlined,
                         message: 'No requests yet',
                         actionLabel: 'New request',
                         onAction: () => context.push(AppRoutes.newRequest),
                       )
-                    : const EmptyState(
+                    : EmptyState(
                         icon: Icons.filter_list_off_rounded,
-                        message: 'No requests with this status',
+                        message: listState.filters.hasAnyFilterOrSearch
+                            ? 'No requests match your search or filters'
+                            : 'No requests with this status',
                       ),
               ),
             ),
@@ -268,6 +288,8 @@ class _RequestsListContent extends ConsumerWidget {
                 reference: item.referenceNo,
                 title: item.title,
                 locationText: item.locationText,
+                categoryName: item.category.name,
+                slaState: item.slaState,
                 status: item.status,
                 priority: item.priority,
                 createdAt: item.createdAt,

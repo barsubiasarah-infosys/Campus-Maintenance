@@ -166,10 +166,10 @@ class RequestDetailAndActionsTests(TestCase):
         self.client.force_login(self.admin)
 
         expected_actions = {
-            ServiceRequest.Status.SUBMITTED: ["review", "set_priority"],
-            ServiceRequest.Status.UNDER_REVIEW: ["assign", "set_priority"],
-            ServiceRequest.Status.ASSIGNED: ["set_priority"],
-            ServiceRequest.Status.IN_PROGRESS: ["set_priority"],
+            ServiceRequest.Status.SUBMITTED: ["review", "reject", "set_priority"],
+            ServiceRequest.Status.UNDER_REVIEW: ["assign", "reject", "set_priority"],
+            ServiceRequest.Status.ASSIGNED: ["reassign", "set_priority"],
+            ServiceRequest.Status.IN_PROGRESS: ["reassign", "set_priority"],
             ServiceRequest.Status.COMPLETED: ["close"],
             ServiceRequest.Status.CLOSED: [],
         }
@@ -177,6 +177,8 @@ class RequestDetailAndActionsTests(TestCase):
         action_url_fragments = {
             "review": "/actions/review/",
             "assign": "/actions/assign/",
+            "reassign": "/actions/reassign/",
+            "reject": "/actions/reject/",
             "set_priority": "/actions/set-priority/",
             "close": "/actions/close/",
         }
@@ -198,7 +200,7 @@ class RequestDetailAndActionsTests(TestCase):
     def test_each_admin_action_works_and_writes_exactly_one_status_history_row(self):
         self.client.force_login(self.admin)
         req = self._create_in_status(ServiceRequest.Status.SUBMITTED)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 0)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 1)
 
         # 1. Start review
         r_review = self.client.post(
@@ -210,7 +212,7 @@ class RequestDetailAndActionsTests(TestCase):
         req.refresh_from_db()
         self.assertEqual(req.status, ServiceRequest.Status.UNDER_REVIEW)
         self.assertEqual(req.review_note, "Checked facility schedule.")
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 1)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 2)
 
         # 2. Set priority (writes 1 row with from == to; timeline renders "Priority changed")
         r_prio = self.client.post(
@@ -222,7 +224,7 @@ class RequestDetailAndActionsTests(TestCase):
         req.refresh_from_db()
         self.assertEqual(req.status, ServiceRequest.Status.UNDER_REVIEW)
         self.assertEqual(req.priority, ServiceRequest.Priority.URGENT)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 2)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 3)
         self.assertContains(r_prio, "Priority changed")
         self.assertContains(r_prio, "Priority changed from medium to urgent")
 
@@ -241,7 +243,7 @@ class RequestDetailAndActionsTests(TestCase):
         self.assertEqual(req.status, ServiceRequest.Status.ASSIGNED)
         self.assertEqual(req.technician_id, self.tech1.pk)
         self.assertEqual(req.priority, ServiceRequest.Priority.HIGH)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 3)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 4)
 
         # Advance through technician steps to completed
         req = transition_request(req, ServiceRequest.Status.IN_PROGRESS, self.tech1)
@@ -380,12 +382,12 @@ class RequestDetailAndActionsTests(TestCase):
 
         self.client.force_login(self.admin)
 
-        # Bounded ceiling <= 8 queries: session, user, select_related request,
-        # 3 prefetches (attachments, work_logs, status_history) = 6 expected queries.
+        # Bounded ceiling <= 9 queries: session, user, select_related request,
+        # 4 prefetches (attachments, work_logs, status_history, comments) + unread count + workload.
         with CaptureQueriesContext(connection) as ctx:
             res = self.client.get(f"/requests/{req.pk}/")
         self.assertEqual(res.status_code, 200)
-        self.assertLessEqual(len(ctx), 8)
+        self.assertLessEqual(len(ctx), 9)
         self.assertContains(res, "Priority changed")
         self.assertContains(res, "Safety concern.")
         self.assertContains(res, "Tested circuit breaker.")

@@ -1,6 +1,6 @@
 from datetime import datetime, time
 
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 import django_filters
@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
 
 from maintenance.models import RequestAttachment, ServiceRequest, StatusHistory, WorkLog
+from maintenance.services import OPEN_SLA_STATUSES
 
 PRIORITY_RANK_EXPRESSION = Case(
     When(priority=ServiceRequest.Priority.LOW, then=Value(1)),
@@ -66,11 +67,35 @@ class CreatedRangeFilterSet(django_filters.FilterSet):
 
 
 class ServiceRequestFilterSet(CreatedRangeFilterSet):
-    status = django_filters.ChoiceFilter(choices=ServiceRequest.Status.choices)
+    status = django_filters.CharFilter(method="filter_status")
     priority = django_filters.ChoiceFilter(choices=ServiceRequest.Priority.choices)
     category = django_filters.NumberFilter(field_name="category_id")
     building = django_filters.NumberFilter(field_name="building_id")
     technician = django_filters.NumberFilter(field_name="technician_id")
+    overdue = django_filters.BooleanFilter(method="filter_overdue")
+
+    def filter_overdue(self, queryset, name, value):
+        if value is None:
+            return queryset
+        overdue_q = Q(status__in=OPEN_SLA_STATUSES, sla_due_at__lt=timezone.now())
+        return queryset.filter(overdue_q) if value else queryset.exclude(overdue_q)
+
+    def filter_status(self, queryset, name, value):
+        if not value:
+            return queryset
+        raw_parts = [part.strip() for part in str(value).split(",")]
+        statuses = [part for part in raw_parts if part]
+        if not statuses or len(statuses) != len(raw_parts):
+            raise ValidationError({"status": ["Select a valid status choice."]})
+        valid_values = set(ServiceRequest.Status.values)
+        invalid = [s for s in statuses if s not in valid_values]
+        if invalid:
+            raise ValidationError(
+                {"status": [f"Select a valid choice. '{invalid[0]}' is not one of the available choices."]}
+            )
+        if len(statuses) == 1:
+            return queryset.filter(status=statuses[0])
+        return queryset.filter(status__in=statuses)
 
     class Meta:
         model = ServiceRequest
@@ -80,13 +105,14 @@ class ServiceRequestFilterSet(CreatedRangeFilterSet):
             "category",
             "building",
             "technician",
+            "overdue",
             "created_after",
             "created_before",
         ]
 
 
 class ServiceRequestOrderingFilter(OrderingFilter):
-    ordering_fields = ("created_at", "priority", "status")
+    ordering_fields = ("created_at", "priority", "status", "sla_due_at")
 
     def get_ordering(self, request, queryset, view):
         ordering = super().get_ordering(request, queryset, view)

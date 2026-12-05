@@ -60,8 +60,16 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     final password = _passwordController.text;
     final confirmPassword = _confirmPasswordController.text;
 
-    final firstNameError = firstName.isEmpty ? 'First name is required.' : null;
-    final lastNameError = lastName.isEmpty ? 'Last name is required.' : null;
+    final firstNameError = firstName.isEmpty
+        ? 'First name is required.'
+        : (firstName.length > 150
+              ? 'First name cannot exceed 150 characters.'
+              : null);
+    final lastNameError = lastName.isEmpty
+        ? 'Last name is required.'
+        : (lastName.length > 150
+              ? 'Last name cannot exceed 150 characters.'
+              : null);
     final String? emailError;
     if (normalizedEmail.isEmpty) {
       emailError = 'Email is required.';

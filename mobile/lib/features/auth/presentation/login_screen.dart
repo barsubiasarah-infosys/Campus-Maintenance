@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/config/app_config.dart';
+import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../../../core/router/app_router.dart';
 import '../../../../core/theme/app_tokens.dart';
@@ -103,6 +104,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     try {
       await ref.read(serverAddressStorageProvider).writeOverride(trimmed);
+      ref.invalidate(activeApiBaseUrlProvider);
       if (!mounted) return;
       setState(() {
         _serverAddressController.text = trimmed;
@@ -137,6 +139,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     try {
       await ref.read(serverAddressStorageProvider).clearOverride();
+      ref.invalidate(activeApiBaseUrlProvider);
       if (!mounted) return;
       setState(() {
         _serverAddressController.text = AppConfig.apiBaseUrl;

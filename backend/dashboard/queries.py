@@ -15,6 +15,7 @@ from maintenance.filters import (
 )
 from maintenance.models import (
     RequestAttachment,
+    RequestComment,
     ServiceRequest,
     StatusHistory,
     WorkLog,
@@ -30,6 +31,7 @@ FILTER_PARAM_NAMES = (
     "category",
     "building",
     "technician",
+    "overdue",
     "created_after",
     "created_before",
 )
@@ -53,6 +55,15 @@ STATUS_TAB_DEFINITIONS = (
     (ServiceRequest.Status.IN_PROGRESS, "In progress"),
     (ServiceRequest.Status.COMPLETED, "Completed"),
     (ServiceRequest.Status.CLOSED, "Closed"),
+    (ServiceRequest.Status.CANCELLED, "Cancelled"),
+    (ServiceRequest.Status.REJECTED, "Rejected"),
+)
+
+OPEN_REQUEST_STATUSES = (
+    ServiceRequest.Status.SUBMITTED,
+    ServiceRequest.Status.UNDER_REVIEW,
+    ServiceRequest.Status.ASSIGNED,
+    ServiceRequest.Status.IN_PROGRESS,
 )
 
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
@@ -268,19 +279,42 @@ def get_request_detail_queryset():
                 "created_at", "id"
             ),
         ),
+        Prefetch(
+            "comments",
+            queryset=RequestComment.objects.select_related("author").order_by(
+                "created_at", "id"
+            ),
+        ),
     )
 
 
-def get_master_data_buildings():
-    return Building.objects.annotate(
-        request_count=Count("service_requests")
-    ).order_by("name")
+def get_master_data_buildings(search_query: str = ""):
+    qs = Building.objects.annotate(
+        room_count=Count("rooms", distinct=True),
+        request_count=Count("service_requests", distinct=True),
+        open_request_count=Count(
+            "service_requests",
+            filter=Q(service_requests__status__in=OPEN_REQUEST_STATUSES),
+            distinct=True,
+        ),
+    )
+    clean_q = (search_query or "").strip()
+    if clean_q:
+        qs = qs.filter(Q(name__icontains=clean_q) | Q(code__icontains=clean_q))
+    return qs.order_by("name")
 
 
-def get_master_data_rooms(building_param=None):
+def get_master_data_rooms(building_param=None, search_query: str = ""):
     qs = (
         Room.objects.select_related("building")
-        .annotate(request_count=Count("service_requests"))
+        .annotate(
+            request_count=Count("service_requests", distinct=True),
+            open_request_count=Count(
+                "service_requests",
+                filter=Q(service_requests__status__in=OPEN_REQUEST_STATUSES),
+                distinct=True,
+            ),
+        )
         .order_by("building__name", "floor", "name")
     )
     selected_building_id = ""
@@ -298,13 +332,31 @@ def get_master_data_rooms(building_param=None):
         else:
             invalid_filter = True
 
+    clean_q = (search_query or "").strip()
+    if clean_q:
+        qs = qs.filter(
+            Q(name__icontains=clean_q)
+            | Q(floor__icontains=clean_q)
+            | Q(building__name__icontains=clean_q)
+            | Q(building__code__icontains=clean_q)
+        )
+
     return qs, selected_building_id, invalid_filter
 
 
-def get_master_data_categories():
-    return Category.objects.annotate(
-        request_count=Count("service_requests")
-    ).order_by("name")
+def get_master_data_categories(search_query: str = ""):
+    qs = Category.objects.annotate(
+        request_count=Count("service_requests", distinct=True),
+        open_request_count=Count(
+            "service_requests",
+            filter=Q(service_requests__status__in=OPEN_REQUEST_STATUSES),
+            distinct=True,
+        ),
+    )
+    clean_q = (search_query or "").strip()
+    if clean_q:
+        qs = qs.filter(Q(name__icontains=clean_q))
+    return qs.order_by("name")
 
 
 def is_last_active_admin(user) -> bool:

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load dashboard_tags %}
 
 {% block topbar_actions %}
 {% if active_tab == "buildings" %}
@@ -64,6 +65,56 @@
   </a>
 </nav>
 
+<section aria-label="Master data filters" class="bg-surface border border-border rounded-card p-4 sm:p-5">
+  <form method="get" action="{% url 'dashboard:master-data' %}" class="flex flex-wrap items-end gap-3">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
+
+    <div class="space-y-1 flex-1 min-w-[14rem]">
+      <label for="id_master_search" class="block text-xs font-medium text-muted">Search</label>
+      <div class="cf-field-control">
+        <input
+          id="id_master_search"
+          type="search"
+          name="q"
+          value="{{ search_query }}"
+          placeholder="{% if active_tab == 'buildings' %}Building name or code{% elif active_tab == 'rooms' %}Room, floor, or building{% else %}Category name{% endif %}"
+        >
+      </div>
+    </div>
+
+    {% if active_tab == "rooms" %}
+    <div class="space-y-1 min-w-[14rem]">
+      <label for="id_filter_building" class="block text-xs font-medium text-muted">Building</label>
+      <div class="cf-field-control">
+        <select id="id_filter_building" name="building">
+          <option value="">All buildings</option>
+          {% for bldg in filter_buildings %}
+            <option value="{{ bldg.pk }}" {% if selected_building_id == bldg.pk|stringformat:"s" %}selected{% endif %}>
+              {{ bldg.name }} ({{ bldg.code }}){% if not bldg.is_active %} — Inactive{% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    {% endif %}
+
+    <button
+      type="submit"
+      class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+    >
+      Apply
+    </button>
+    {% if has_active_filters %}
+      <a
+        href="{% url 'dashboard:master-data' %}?tab={{ active_tab }}"
+        class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+      >
+        Clear
+      </a>
+    {% endif %}
+  </form>
+</section>
+
 {% if active_tab == "buildings" %}
   <section aria-label="Buildings list" class="bg-surface border border-border rounded-card overflow-hidden">
     {% if buildings %}
@@ -74,7 +125,9 @@
             <th scope="col" class="px-5 py-3">Name</th>
             <th scope="col" class="px-5 py-3">Code</th>
             <th scope="col" class="px-5 py-3">Status</th>
-            <th scope="col" class="px-5 py-3 text-right">Requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Rooms</th>
+            <th scope="col" class="px-5 py-3 text-right">Open requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Total requests</th>
             <th scope="col" class="px-5 py-3 text-right">Actions</th>
           </tr>
         </thead>
@@ -94,7 +147,9 @@
                 </span>
               {% endif %}
             </td>
-            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.request_count }}</td>
+            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.room_count }}</td>
+            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.open_request_count }}</td>
+            <td class="px-5 py-3.5 text-right text-muted tabular-nums">{{ item.request_count }}</td>
             <td class="px-5 py-3.5 text-right whitespace-nowrap">
               <div class="inline-flex items-center gap-2">
                 <a
@@ -143,10 +198,18 @@
         </tbody>
       </table>
     </div>
+    {% query_params page=None as pagination_query %}
+    <div class="px-5 pb-4">
+      {% include "partials/pagination.html" with page_obj=page_obj query_string=pagination_query %}
+    </div>
     {% else %}
       <div class="p-6">
-        {% url 'dashboard:building-create' as add_building_url %}
-        {% include "partials/empty_state.html" with icon="building-2" title="No buildings yet" description="Add campus buildings so requesters can specify locations." action_url=add_building_url action_label="Add building" %}
+        {% if has_active_filters and buildings_count > 0 %}
+          {% include "partials/empty_state.html" with icon="search-x" title="No buildings match your search" description="Try clearing the search query." %}
+        {% else %}
+          {% url 'dashboard:building-create' as add_building_url %}
+          {% include "partials/empty_state.html" with icon="building-2" title="No buildings yet" description="Add campus buildings so requesters can specify locations." action_url=add_building_url action_label="Add building" %}
+        {% endif %}
       </div>
     {% endif %}
   </section>
@@ -160,39 +223,6 @@
   {% endfor %}
 
 {% elif active_tab == "rooms" %}
-  <section aria-label="Room filter" class="bg-surface border border-border rounded-card p-4 sm:p-5">
-    <form method="get" action="{% url 'dashboard:master-data' %}" class="flex flex-wrap items-end gap-3">
-      <input type="hidden" name="tab" value="rooms">
-      <div class="space-y-1 min-w-[14rem]">
-        <label for="id_filter_building" class="block text-xs font-medium text-muted">Building</label>
-        <div class="cf-field-control">
-          <select id="id_filter_building" name="building">
-            <option value="">All buildings</option>
-            {% for bldg in buildings %}
-              <option value="{{ bldg.pk }}" {% if selected_building_id == bldg.pk|stringformat:"s" %}selected{% endif %}>
-                {{ bldg.name }} ({{ bldg.code }}){% if not bldg.is_active %} — Inactive{% endif %}
-              </option>
-            {% endfor %}
-          </select>
-        </div>
-      </div>
-      <button
-        type="submit"
-        class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
-      >
-        Apply
-      </button>
-      {% if selected_building_id %}
-        <a
-          href="{% url 'dashboard:master-data' %}?tab=rooms"
-          class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
-        >
-          Clear
-        </a>
-      {% endif %}
-    </form>
-  </section>
-
   <section aria-label="Rooms list" class="bg-surface border border-border rounded-card overflow-hidden">
     {% if rooms %}
     <div class="overflow-x-auto">
@@ -203,7 +233,8 @@
             <th scope="col" class="px-5 py-3">Building</th>
             <th scope="col" class="px-5 py-3">Floor</th>
             <th scope="col" class="px-5 py-3">Status</th>
-            <th scope="col" class="px-5 py-3 text-right">Requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Open requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Total requests</th>
             <th scope="col" class="px-5 py-3 text-right">Actions</th>
           </tr>
         </thead>
@@ -228,7 +259,8 @@
                 </span>
               {% endif %}
             </td>
-            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.request_count }}</td>
+            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.open_request_count }}</td>
+            <td class="px-5 py-3.5 text-right text-muted tabular-nums">{{ item.request_count }}</td>
             <td class="px-5 py-3.5 text-right whitespace-nowrap">
               <div class="inline-flex items-center gap-2">
                 <a
@@ -283,10 +315,14 @@
         </tbody>
       </table>
     </div>
+    {% query_params page=None as pagination_query %}
+    <div class="px-5 pb-4">
+      {% include "partials/pagination.html" with page_obj=page_obj query_string=pagination_query %}
+    </div>
     {% else %}
       <div class="p-6">
         {% url 'dashboard:room-create' as add_room_url %}
-        {% include "partials/empty_state.html" with icon="door-open" title="No rooms found" description="Add rooms to a building or clear the building filter." action_url=add_room_url action_label="Add room" %}
+        {% include "partials/empty_state.html" with icon="door-open" title="No rooms found" description="Add rooms to a building or clear the active search/filter." action_url=add_room_url action_label="Add room" %}
       </div>
     {% endif %}
   </section>
@@ -308,7 +344,8 @@
           <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
             <th scope="col" class="px-5 py-3">Name</th>
             <th scope="col" class="px-5 py-3">Status</th>
-            <th scope="col" class="px-5 py-3 text-right">Requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Open requests</th>
+            <th scope="col" class="px-5 py-3 text-right">Total requests</th>
             <th scope="col" class="px-5 py-3 text-right">Actions</th>
           </tr>
         </thead>
@@ -327,7 +364,8 @@
                 </span>
               {% endif %}
             </td>
-            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.request_count }}</td>
+            <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ item.open_request_count }}</td>
+            <td class="px-5 py-3.5 text-right text-muted tabular-nums">{{ item.request_count }}</td>
             <td class="px-5 py-3.5 text-right whitespace-nowrap">
               <div class="inline-flex items-center gap-2">
                 <a
@@ -376,10 +414,18 @@
         </tbody>
       </table>
     </div>
+    {% query_params page=None as pagination_query %}
+    <div class="px-5 pb-4">
+      {% include "partials/pagination.html" with page_obj=page_obj query_string=pagination_query %}
+    </div>
     {% else %}
       <div class="p-6">
-        {% url 'dashboard:category-create' as add_cat_url %}
-        {% include "partials/empty_state.html" with icon="tag" title="No categories yet" description="Add maintenance categories such as Electrical, Plumbing, or IT Equipment." action_url=add_cat_url action_label="Add category" %}
+        {% if has_active_filters and categories_count > 0 %}
+          {% include "partials/empty_state.html" with icon="search-x" title="No categories match your search" description="Try clearing the search query." %}
+        {% else %}
+          {% url 'dashboard:category-create' as add_cat_url %}
+          {% include "partials/empty_state.html" with icon="tag" title="No categories yet" description="Add maintenance categories such as Electrical, Plumbing, or IT Equipment." action_url=add_cat_url action_label="Add category" %}
+        {% endif %}
       </div>
     {% endif %}
   </section>

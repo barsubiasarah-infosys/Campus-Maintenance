@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block topbar_actions %}
+{% if is_edit and req %}
+<a
+  href="{% url 'dashboard:request-detail' req.pk %}"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+>
+  <i data-lucide="arrow-left" class="h-4 w-4 text-muted" aria-hidden="true"></i>
+  <span>Back to {{ req.reference_no }}</span>
+</a>
+{% else %}
+<a
+  href="{% url 'dashboard:requests' %}"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+>
+  <i data-lucide="arrow-left" class="h-4 w-4 text-muted" aria-hidden="true"></i>
+  <span>Back to requests</span>
+</a>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<section class="max-w-2xl bg-surface border border-border rounded-card p-6 space-y-6">
+  <div class="space-y-1">
+    <h2 class="text-base font-semibold text-ink">
+      {% if is_edit %}Edit request {{ req.reference_no }}{% else %}Submit request on behalf of requester{% endif %}
+    </h2>
+    <p class="text-xs text-muted">
+      {% if is_edit %}
+        Update issue details or location. Changes are recorded in the status audit timeline.
+      {% else %}
+        Log a walk-in or phone maintenance request for an active campus requester.
+      {% endif %}
+    </p>
+  </div>
+
+  <form method="post" class="space-y-4">
+    {% csrf_token %}
+
+    {% if not is_edit %}
+      {% include "partials/form_field.html" with field=form.requester %}
+    {% endif %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {% include "partials/form_field.html" with field=form.category %}
+      {% if not is_edit %}
+        {% include "partials/form_field.html" with field=form.priority %}
+      {% endif %}
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {% include "partials/form_field.html" with field=form.building %}
+      {% include "partials/form_field.html" with field=form.room %}
+    </div>
+
+    {% include "partials/form_field.html" with field=form.title %}
+    {% include "partials/form_field.html" with field=form.description %}
+
+    <div class="flex items-center justify-end gap-3 pt-4 border-t border-border">
+      <a
+        href="{% if is_edit and req %}{% url 'dashboard:request-detail' req.pk %}{% else %}{% url 'dashboard:requests' %}{% endif %}"
+        class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+      >
+        Cancel
+      </a>
+      <button
+        type="submit"
+        class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+      >
+        {% if is_edit %}Save changes{% else %}Create request{% endif %}
+      </button>
+    </div>
+  </form>
+</section>
+
+{{ rooms_by_building|json_script:"rooms-by-building-data" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  var dataEl = document.getElementById("rooms-by-building-data");
+  var buildingSelect = document.getElementById("id_building");
+  var roomSelect = document.getElementById("id_room");
+  if (!dataEl || !buildingSelect || !roomSelect) return;
+
+  var roomsByBuilding = {};
+  try {
+    roomsByBuilding = JSON.parse(dataEl.textContent || "{}") || {};
+  } catch (e) {
+    return;
+  }
+
+  function syncRooms(preserveSelected) {
+    var bldgId = String(buildingSelect.value || "");
+    var currentRoom = preserveSelected ? String(roomSelect.value || "") : "";
+    roomSelect.innerHTML = "";
+
+    var emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = bldgId
+      ? "General building area (no specific room)"
+      : "Select a building first";
+    roomSelect.appendChild(emptyOpt);
+
+    var rooms = roomsByBuilding[bldgId] || [];
+    rooms.forEach(function (item) {
+      var opt = document.createElement("option");
+      opt.value = String(item.id);
+      opt.textContent = item.label;
+      if (currentRoom && String(item.id) === currentRoom) {
+        opt.selected = true;
+      }
+      roomSelect.appendChild(opt);
+    });
+  }
+
+  syncRooms(true);
+  buildingSelect.addEventListener("change", function () {
+    syncRooms(false);
+  });
+})();
+</script>
+{% endblock %}

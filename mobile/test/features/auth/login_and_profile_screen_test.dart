@@ -900,6 +900,41 @@ void main() {
         );
         expect(find.text('Passwords do not match.'), findsOneWidget);
         expect(repo.registerCalls, isEmpty);
+
+        // Names exceeding 150 characters are rejected locally before API call.
+        await tester.enterText(
+          find.byKey(const Key('signup_first_name_field')),
+          'A' * 151,
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_last_name_field')),
+          'B' * 151,
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_email_field')),
+          'elena@campusfix.test',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_password_field')),
+          'ValidPass123!',
+        );
+        await tester.enterText(
+          find.byKey(const Key('signup_confirm_password_field')),
+          'ValidPass123!',
+        );
+        await tester.ensureVisible(submitFinder);
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('First name cannot exceed 150 characters.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Last name cannot exceed 150 characters.'),
+          findsOneWidget,
+        );
+        expect(repo.registerCalls, isEmpty);
       },
     );
 

@@ -874,5 +874,58 @@ void main() {
         'http://localhost:8000/api/v1/requests/',
       );
     });
+
+    test(
+      'ApiClient.delete handles 204 No Content with empty/json headers and 200 JSON responses cleanly',
+      () async {
+        final sessionStore = SessionStorage.inMemory();
+        await sessionStore.write(
+          token: 'tok_del_204',
+          expiresAt: '2099-01-01T00:00:00Z',
+        );
+        final adapter = FakeHttpClientAdapter((options) async {
+          if (options.uri.path.endsWith('/attachments/10/')) {
+            return ResponseBody.fromString('', 204);
+          }
+          if (options.uri.path.endsWith('/worklogs/20/')) {
+            return ResponseBody.fromString(
+              '',
+              204,
+              headers: <String, List<String>>{
+                Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+              },
+            );
+          }
+          if (options.uri.path.endsWith('/clear-read/')) {
+            return jsonResponse(const <String, Object>{'deleted': 3});
+          }
+          throw StateError('Unexpected request ${options.uri}');
+        });
+
+        final client = ApiClient(
+          sessionStore: sessionStore,
+          baseUrl: 'http://localhost:8000/api/v1',
+          isRelease: false,
+          httpClientAdapter: adapter,
+        );
+        addTearDown(client.close);
+
+        final resPlain204 = await client.delete<Object?>(
+          'requests/5/attachments/10/',
+        );
+        expect(resPlain204.statusCode, 204);
+
+        final resJson204 = await client.delete<Object?>(
+          'requests/5/worklogs/20/',
+        );
+        expect(resJson204.statusCode, 204);
+
+        final resClearRead = await client.delete<Object?>(
+          'notifications/clear-read/',
+        );
+        expect(resClearRead.statusCode, 200);
+        expect(resClearRead.data, <String, Object>{'deleted': 3});
+      },
+    );
   });
 }

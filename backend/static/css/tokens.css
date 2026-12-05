@@ -25,6 +25,10 @@
   --status-completed-text: #166534;
   --status-closed-bg: #E2E8F0;
   --status-closed-text: #334155;
+  --status-cancelled-bg: #F1F5F9;
+  --status-cancelled-text: #475569;
+  --status-rejected-bg: #FEE2E2;
+  --status-rejected-text: #991B1B;
 
   /* Priority dot colors */
   --priority-low: #6B7280;

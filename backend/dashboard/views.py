@@ -15,6 +15,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 from django.views import View
 from django.views.generic import TemplateView
 
@@ -31,10 +32,17 @@ from dashboard.auth import (
     record_login_failure,
 )
 from dashboard.forms import (
+    AdminAttachmentUploadForm,
+    AdminRequestCreateForm,
+    AdminRequestEditForm,
+    AdminWorkLogEditForm,
     AssignForm,
     BuildingForm,
     CategoryForm,
+    CommentForm,
     NoteForm,
+    ReasonForm,
+    ReassignForm,
     RequestFilterForm,
     RoomForm,
     SetPriorityForm,
@@ -61,15 +69,35 @@ from dashboard.queries import (
     sanitize_csv_cell,
 )
 from facilities.models import Building, Category, Room
-from maintenance.models import RequestAttachment, ServiceRequest
+from maintenance.models import (
+    RequestAttachment,
+    RequestComment,
+    ServiceRequest,
+    WorkLog,
+)
 from notifications.models import Notification
 from maintenance.services import (
+    FileInvalidError,
     InvalidTransition,
     MissingRequirement,
+    NON_TERMINAL_EDIT_STATUSES,
     NotAllowed,
+    TERMINAL_STATUSES,
+    add_attachment,
     available_actions,
+    compute_sla_state,
+    create_comment,
+    create_request_by_admin,
+    delete_attachment,
+    delete_comment,
+    delete_worklog,
+    reassign_technician,
+    reject_request,
     set_priority,
     transition_request,
+    update_comment,
+    update_request_by_admin,
+    update_worklog,
 )
 from reports.queries import (
     get_by_building_report,
@@ -83,7 +111,11 @@ from reports.queries import (
 
 REQUESTS_PER_PAGE = 20
 USERS_PER_PAGE = 20
-WEB_ADMIN_ACTION_TOKENS = frozenset({"review", "assign", "set_priority", "close"})
+MASTER_DATA_PER_PAGE = 20
+NOTIFICATIONS_PER_PAGE = 20
+WEB_ADMIN_ACTION_TOKENS = frozenset(
+    {"review", "assign", "reassign", "reject", "set_priority", "close"}
+)
 MASTER_DATA_TABS = ("buildings", "rooms", "categories")
 
 
@@ -201,6 +233,7 @@ class DashboardView(AdminRequiredMixin, TemplateView):
 
         kpi_pending = current_summary.get("pending_count")
         kpi_in_progress = current_summary.get("in_progress_count")
+        kpi_overdue = current_summary.get("overdue_open_count")
         kpi_completed = range_summary.get("completed_in_range")
         kpi_avg_turnaround = created_turnaround.get("average_hours")
         kpi_median_turnaround = created_turnaround.get("median_hours")
@@ -210,8 +243,13 @@ class DashboardView(AdminRequiredMixin, TemplateView):
         else:
             turnaround_subtitle = "Created to completed"
 
+        now = timezone.now()
         oldest_raw = current_summary.get("oldest_unresolved")
         oldest_unresolved = list(oldest_raw[:5]) if oldest_raw is not None else []
+        for req in oldest_unresolved:
+            req.sla_state = compute_sla_state(req, now=now)
+        for req in recent_requests:
+            req.sla_state = compute_sla_state(req, now=now)
         by_category = list(by_category_qs) if by_category_qs is not None else []
         workload = list(workload_qs) if workload_qs is not None else []
 
@@ -242,6 +280,7 @@ class DashboardView(AdminRequiredMixin, TemplateView):
                 "period_label": period_label,
                 "kpi_pending": kpi_pending,
                 "kpi_in_progress": kpi_in_progress,
+                "kpi_overdue": kpi_overdue,
                 "kpi_completed": kpi_completed,
                 "kpi_avg_turnaround": kpi_avg_turnaround,
                 "turnaround_subtitle": turnaround_subtitle,
@@ -284,8 +323,11 @@ class RequestListView(AdminRequiredMixin, View):
                 "technician_email",
                 "created_at",
                 "completed_at",
+                "sla_due_at",
+                "sla_state",
             ]
         )
+        now = timezone.now()
         for req in queryset[:CSV_EXPORT_LIMIT]:
             created_str = timezone.localtime(req.created_at, MANILA_TZ).isoformat(
                 timespec="seconds"
@@ -295,6 +337,13 @@ class RequestListView(AdminRequiredMixin, View):
                     timespec="seconds"
                 )
                 if req.completed_at
+                else ""
+            )
+            sla_due_str = (
+                timezone.localtime(req.sla_due_at, MANILA_TZ).isoformat(
+                    timespec="seconds"
+                )
+                if req.sla_due_at
                 else ""
             )
             writer.writerow(
@@ -310,6 +359,8 @@ class RequestListView(AdminRequiredMixin, View):
                     sanitize_csv_cell(req.technician.email if req.technician else ""),
                     sanitize_csv_cell(created_str),
                     sanitize_csv_cell(completed_str),
+                    sanitize_csv_cell(sla_due_str),
+                    sanitize_csv_cell(compute_sla_state(req, now=now)),
                 ]
             )
         return response
@@ -331,6 +382,10 @@ class RequestListView(AdminRequiredMixin, View):
         paginator = Paginator(result["queryset"], REQUESTS_PER_PAGE)
         page_obj = paginator.get_page(request.GET.get("page"))
 
+        now = timezone.now()
+        for req in page_obj.object_list:
+            req.sla_state = compute_sla_state(req, now=now)
+
         if page_obj.paginator.count == 0 and result["has_active_filters"]:
             has_any_requests = ServiceRequest.objects.exists()
         else:
@@ -342,6 +397,9 @@ class RequestListView(AdminRequiredMixin, View):
             "ordering": result["ordering"],
         }
         filter_form = RequestFilterForm(data=form_data)
+        overdue_active = (
+            (result["clean_filters"].get("overdue") or "").strip().lower() == "true"
+        )
 
         return render(
             request,
@@ -352,6 +410,7 @@ class RequestListView(AdminRequiredMixin, View):
                 "alerts": alerts,
                 "status_tabs": status_tabs,
                 "active_status": result["active_status"],
+                "overdue_active": overdue_active,
                 "filter_form": filter_form,
                 "page_obj": page_obj,
                 "has_active_filters": result["has_active_filters"],
@@ -388,6 +447,17 @@ class RequestDetailView(AdminRequiredMixin, View):
             if "assign" in web_actions
             else None
         )
+        reassign_form = (
+            ReassignForm(
+                current_technician_id=req.technician_id,
+                auto_id="id_reassign_%s",
+            )
+            if "reassign" in web_actions
+            else None
+        )
+        reject_form = (
+            ReasonForm(auto_id="id_reject_%s") if "reject" in web_actions else None
+        )
         priority_form = (
             SetPriorityForm(
                 initial={"priority": req.priority}, auto_id="id_priority_%s"
@@ -399,6 +469,36 @@ class RequestDetailView(AdminRequiredMixin, View):
             NoteForm(auto_id="id_close_%s") if "close" in web_actions else None
         )
 
+        can_edit_request = req.status in NON_TERMINAL_EDIT_STATUSES
+        can_manage_attachments = req.status not in TERMINAL_STATUSES
+        can_moderate_worklogs = req.status not in TERMINAL_STATUSES
+        sole_after_locked = (
+            req.status == ServiceRequest.Status.COMPLETED
+            and len(after_attachments) <= 1
+        )
+        attachment_upload_form = (
+            AdminAttachmentUploadForm(auto_id="id_att_upload_%s")
+            if can_manage_attachments
+            else None
+        )
+        sla_state = compute_sla_state(req)
+        can_post_comment = req.status not in TERMINAL_STATUSES
+        comment_form = (
+            CommentForm(auto_id="id_comment_%s") if can_post_comment else None
+        )
+        comments = list(req.comments.all())
+        for comment in comments:
+            comment.is_edited = bool(
+                comment.updated_at
+                and comment.created_at
+                and comment.updated_at > comment.created_at
+            )
+            comment.can_edit = (
+                comment.author_id == request.user.pk
+                and req.status not in TERMINAL_STATUSES
+            )
+            comment.can_delete = req.status != ServiceRequest.Status.CLOSED
+
         return render(
             request,
             self.template_name,
@@ -406,18 +506,155 @@ class RequestDetailView(AdminRequiredMixin, View):
                 "page_title": req.reference_no,
                 "active_nav": "requests",
                 "req": req,
+                "sla_state": sla_state,
                 "web_actions": web_actions,
+                "can_edit_request": can_edit_request,
+                "can_manage_attachments": can_manage_attachments,
+                "can_moderate_worklogs": can_moderate_worklogs,
+                "can_post_comment": can_post_comment,
+                "sole_after_locked": sole_after_locked,
                 "evidence_attachments": evidence_attachments,
                 "before_attachments": before_attachments,
                 "after_attachments": after_attachments,
                 "status_history": list(req.status_history.all()),
                 "work_logs": list(req.work_logs.all()),
+                "comments": comments,
+                "comment_form": comment_form,
                 "review_form": review_form,
                 "assign_form": assign_form,
+                "reassign_form": reassign_form,
+                "reject_form": reject_form,
                 "priority_form": priority_form,
                 "close_form": close_form,
+                "attachment_upload_form": attachment_upload_form,
             },
         )
+
+
+def _build_rooms_by_building_map(rooms_qs):
+    mapping = {}
+    for room in rooms_qs:
+        key = str(room.building_id)
+        floor_part = f" · {room.floor}" if room.floor else ""
+        mapping.setdefault(key, []).append(
+            {
+                "id": room.pk,
+                "label": f"{room.name}{floor_part}",
+            }
+        )
+    return mapping
+
+
+class RequestCreateView(AdminRequiredMixin, View):
+    template_name = "dashboard/requests/form.html"
+
+    def _render_form(self, request, form):
+        rooms_map = _build_rooms_by_building_map(form.fields["room"].queryset)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "New request",
+                "active_nav": "requests",
+                "form": form,
+                "is_edit": False,
+                "rooms_by_building": rooms_map,
+            },
+        )
+
+    def get(self, request):
+        return self._render_form(request, AdminRequestCreateForm())
+
+    def post(self, request):
+        form = AdminRequestCreateForm(request.POST)
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                req = create_request_by_admin(
+                    request.user,
+                    data["requester"],
+                    category=data["category"],
+                    building=data["building"],
+                    room=data.get("room"),
+                    priority=data["priority"],
+                    title=data["title"],
+                    description=data["description"],
+                )
+            except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+                messages.error(request, exc.message)
+            else:
+                messages.success(
+                    request,
+                    f"Request {req.reference_no} created for {req.requester.email}.",
+                )
+                return redirect("dashboard:request-detail", pk=req.pk)
+        return self._render_form(request, form)
+
+
+class RequestEditView(AdminRequiredMixin, View):
+    template_name = "dashboard/requests/form.html"
+
+    def _render_form(self, request, req, form):
+        rooms_map = _build_rooms_by_building_map(form.fields["room"].queryset)
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": f"Edit {req.reference_no}",
+                "active_nav": "requests",
+                "form": form,
+                "req": req,
+                "is_edit": True,
+                "rooms_by_building": rooms_map,
+            },
+        )
+
+    def get(self, request, pk):
+        req = get_object_or_404(
+            ServiceRequest.objects.select_related("requester", "building", "room", "category"),
+            pk=pk,
+        )
+        if req.status not in NON_TERMINAL_EDIT_STATUSES:
+            messages.error(
+                request,
+                f"Cannot edit request details while status is '{req.status}'.",
+            )
+            return redirect("dashboard:request-detail", pk=req.pk)
+        return self._render_form(request, req, AdminRequestEditForm(request_obj=req))
+
+    def post(self, request, pk):
+        req = get_object_or_404(
+            ServiceRequest.objects.select_related("requester", "building", "room", "category"),
+            pk=pk,
+        )
+        if req.status not in NON_TERMINAL_EDIT_STATUSES:
+            messages.error(
+                request,
+                f"Cannot edit request details while status is '{req.status}'.",
+            )
+            return redirect("dashboard:request-detail", pk=req.pk)
+
+        form = AdminRequestEditForm(request.POST, request_obj=req)
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                updated = update_request_by_admin(
+                    request.user,
+                    req,
+                    category=data["category"],
+                    building=data["building"],
+                    room=data.get("room"),
+                    title=data["title"],
+                    description=data["description"],
+                )
+            except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+                messages.error(request, exc.message)
+            else:
+                messages.success(
+                    request, f"Request {updated.reference_no} details updated."
+                )
+                return redirect("dashboard:request-detail", pk=updated.pk)
+        return self._render_form(request, req, form)
 
 
 class _BaseRequestActionView(AdminRequiredMixin, View):
@@ -528,6 +765,183 @@ class RequestCloseActionView(_BaseRequestActionView):
         return self._redirect_detail(pk)
 
 
+class RequestRejectActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        form = ReasonForm(request.POST)
+        reason = (
+            form.cleaned_data["reason"]
+            if form.is_valid()
+            else (request.POST.get("reason") or "")
+        )
+        try:
+            updated = reject_request(request.user, req, reason)
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(
+                request, f"Request {updated.reference_no} has been rejected."
+            )
+        return self._redirect_detail(pk)
+
+
+class RequestReassignActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        form = ReassignForm(
+            request.POST, current_technician_id=req.technician_id
+        )
+        if form.is_valid():
+            technician = form.cleaned_data["technician"]
+            reason = form.cleaned_data["reason"]
+        else:
+            technician = (request.POST.get("technician") or "").strip() or None
+            reason = request.POST.get("reason") or ""
+
+        try:
+            updated = reassign_technician(
+                request.user, req, technician, reason
+            )
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            tech_name = (
+                updated.technician.get_full_name() or updated.technician.email
+            )
+            messages.success(
+                request,
+                f"Request {updated.reference_no} reassigned to {tech_name}.",
+            )
+        return self._redirect_detail(pk)
+
+
+class RequestAttachmentUploadActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        uploaded_file = request.FILES.get("file")
+        kind = (request.POST.get("kind") or "").strip()
+        try:
+            att = add_attachment(
+                req,
+                actor=request.user,
+                uploaded_file=uploaded_file,
+                kind=kind,
+            )
+        except (
+            FileInvalidError,
+            InvalidTransition,
+            NotAllowed,
+            MissingRequirement,
+        ) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(
+                request,
+                f"{att.get_kind_display()} photo uploaded to {req.reference_no}.",
+            )
+        return self._redirect_detail(pk)
+
+
+class RequestAttachmentDeleteActionView(_BaseRequestActionView):
+    def post(self, request, pk, att_id):
+        req = self._get_request_obj(pk)
+        attachment = get_object_or_404(RequestAttachment, pk=att_id, request=req)
+        try:
+            delete_attachment(request.user, attachment)
+        except (
+            FileInvalidError,
+            InvalidTransition,
+            NotAllowed,
+            MissingRequirement,
+        ) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Photo attachment deleted.")
+        return self._redirect_detail(pk)
+
+
+class RequestWorkLogEditActionView(_BaseRequestActionView):
+    def post(self, request, pk, log_id):
+        req = self._get_request_obj(pk)
+        worklog = get_object_or_404(WorkLog, pk=log_id, request=req)
+        form = AdminWorkLogEditForm(request.POST)
+        notes = (
+            form.cleaned_data["notes"]
+            if form.is_valid()
+            else (request.POST.get("notes") or "")
+        )
+        try:
+            update_worklog(request.user, worklog, notes)
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Work log updated.")
+        return self._redirect_detail(pk)
+
+
+class RequestWorkLogDeleteActionView(_BaseRequestActionView):
+    def post(self, request, pk, log_id):
+        req = self._get_request_obj(pk)
+        worklog = get_object_or_404(WorkLog, pk=log_id, request=req)
+        try:
+            delete_worklog(request.user, worklog)
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Work log deleted.")
+        return self._redirect_detail(pk)
+
+
+class RequestCommentCreateActionView(_BaseRequestActionView):
+    def post(self, request, pk):
+        req = self._get_request_obj(pk)
+        form = CommentForm(request.POST)
+        body = (
+            form.cleaned_data["body"]
+            if form.is_valid()
+            else (request.POST.get("body") or "")
+        )
+        try:
+            create_comment(request.user, req, body)
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Comment posted.")
+        return self._redirect_detail(pk)
+
+
+class RequestCommentEditActionView(_BaseRequestActionView):
+    def post(self, request, pk, comment_id):
+        req = self._get_request_obj(pk)
+        comment = get_object_or_404(RequestComment, pk=comment_id, request=req)
+        form = CommentForm(request.POST)
+        body = (
+            form.cleaned_data["body"]
+            if form.is_valid()
+            else (request.POST.get("body") or "")
+        )
+        try:
+            update_comment(request.user, comment, body)
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Comment updated.")
+        return self._redirect_detail(pk)
+
+
+class RequestCommentDeleteActionView(_BaseRequestActionView):
+    def post(self, request, pk, comment_id):
+        req = self._get_request_obj(pk)
+        comment = get_object_or_404(RequestComment, pk=comment_id, request=req)
+        try:
+            delete_comment(request.user, comment)
+        except (InvalidTransition, NotAllowed, MissingRequirement) as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Comment deleted.")
+        return self._redirect_detail(pk)
+
+
 class TechniciansView(AdminRequiredMixin, View):
     template_name = "dashboard/technicians.html"
 
@@ -545,6 +959,7 @@ class TechniciansView(AdminRequiredMixin, View):
         technician_rows = []
         for tech in workload:
             tech_summary = turnaround_by_tech.get(tech.pk) or {}
+            raw_avg = getattr(tech, "avg_rating", None)
             technician_rows.append(
                 {
                     "user": tech,
@@ -552,6 +967,8 @@ class TechniciansView(AdminRequiredMixin, View):
                     "completed_this_month": tech.completed_this_month,
                     "completed_in_range": tech.completed_in_range,
                     "average_turnaround_hours": tech_summary.get("average_hours"),
+                    "avg_rating": round(float(raw_avg), 1) if raw_avg is not None else None,
+                    "rated_count": getattr(tech, "rated_count", 0),
                 }
             )
 
@@ -603,8 +1020,14 @@ class ReportsView(AdminRequiredMixin, View):
             ("current_pending", current_summary.get("pending_count")),
             ("current_in_progress", current_summary.get("in_progress_count")),
             ("current_unresolved", current_summary.get("unresolved_count")),
+            ("current_overdue_open", current_summary.get("overdue_open_count")),
             ("created_in_range", range_summary.get("created_in_range")),
             ("completed_in_range", range_summary.get("completed_in_range")),
+            ("sla_evaluated_count", range_summary.get("sla_evaluated_count")),
+            ("sla_met_count", range_summary.get("sla_met_count")),
+            ("sla_compliance_pct", range_summary.get("sla_compliance_pct")),
+            ("avg_rating", range_summary.get("avg_rating")),
+            ("rated_count", range_summary.get("rated_count")),
             (
                 "created_to_completed_average_hours",
                 created_turnaround.get("average_hours"),
@@ -673,6 +1096,32 @@ class ReportsView(AdminRequiredMixin, View):
             )
 
         writer.writerow([])
+        writer.writerow(["SLA By Priority"])
+        writer.writerow(
+            [
+                "priority",
+                "target_hours",
+                "evaluated",
+                "met",
+                "breached",
+                "overdue_open",
+                "compliance_pct",
+            ]
+        )
+        for row in range_summary.get("sla_by_priority") or []:
+            writer.writerow(
+                [
+                    sanitize_csv_cell(row.get("priority")),
+                    sanitize_csv_cell(row.get("target_hours")),
+                    sanitize_csv_cell(row.get("evaluated")),
+                    sanitize_csv_cell(row.get("met")),
+                    sanitize_csv_cell(row.get("breached")),
+                    sanitize_csv_cell(row.get("overdue_open")),
+                    sanitize_csv_cell(row.get("compliance_pct")),
+                ]
+            )
+
+        writer.writerow([])
         writer.writerow(["Technician Workload"])
         writer.writerow(
             [
@@ -681,9 +1130,13 @@ class ReportsView(AdminRequiredMixin, View):
                 "open_jobs",
                 "completed_this_month",
                 "completed_in_range",
+                "avg_rating",
+                "rated_count",
             ]
         )
         for tech in workload:
+            raw_avg = getattr(tech, "avg_rating", None)
+            avg_rating = round(float(raw_avg), 1) if raw_avg is not None else None
             writer.writerow(
                 [
                     sanitize_csv_cell(tech.get_full_name() or tech.email),
@@ -691,6 +1144,8 @@ class ReportsView(AdminRequiredMixin, View):
                     sanitize_csv_cell(tech.open_jobs),
                     sanitize_csv_cell(tech.completed_this_month),
                     sanitize_csv_cell(tech.completed_in_range),
+                    sanitize_csv_cell(avg_rating),
+                    sanitize_csv_cell(getattr(tech, "rated_count", 0)),
                 ]
             )
 
@@ -779,10 +1234,17 @@ class ReportsView(AdminRequiredMixin, View):
                 "period_label": period_label,
                 "kpi_pending": current_summary.get("pending_count"),
                 "kpi_unresolved": current_summary.get("unresolved_count"),
+                "kpi_overdue_open": current_summary.get("overdue_open_count"),
                 "kpi_created_in_range": range_summary.get("created_in_range"),
                 "kpi_completed_in_range": range_summary.get("completed_in_range"),
                 "kpi_avg_turnaround": created_turnaround.get("average_hours"),
                 "kpi_median_turnaround": created_turnaround.get("median_hours"),
+                "kpi_sla_compliance": range_summary.get("sla_compliance_pct"),
+                "kpi_sla_evaluated": range_summary.get("sla_evaluated_count"),
+                "kpi_sla_met": range_summary.get("sla_met_count"),
+                "sla_by_priority": range_summary.get("sla_by_priority") or [],
+                "kpi_avg_rating": range_summary.get("avg_rating"),
+                "kpi_rated_count": range_summary.get("rated_count"),
                 "avg_turnaround_subtitle": avg_subtitle,
                 "median_turnaround_subtitle": median_subtitle,
                 "status_breakdown": status_breakdown,
@@ -811,17 +1273,41 @@ class MasterDataIndexView(AdminRequiredMixin, View):
     def get(self, request):
         raw_tab = (request.GET.get("tab") or "buildings").strip().lower()
         active_tab = raw_tab if raw_tab in MASTER_DATA_TABS else "buildings"
+        search_query = (request.GET.get("q") or "").strip()
 
         alerts = []
-        buildings = list(get_master_data_buildings())
-        categories = list(get_master_data_categories())
-        rooms_qs, selected_building_id, invalid_building = get_master_data_rooms(
-            request.GET.get("building") if active_tab == "rooms" else None
-        )
-        if invalid_building:
-            alerts.append({"level": "error", "message": INVALID_FILTERS_MESSAGE})
-        rooms = list(rooms_qs)
-        total_rooms_count = Room.objects.count() if selected_building_id else len(rooms)
+        buildings_count = Building.objects.count()
+        rooms_count = Room.objects.count()
+        categories_count = Category.objects.count()
+
+        buildings = []
+        rooms = []
+        categories = []
+        filter_buildings = []
+        selected_building_id = ""
+
+        if active_tab == "buildings":
+            qs = get_master_data_buildings(search_query=search_query)
+            paginator = Paginator(qs, MASTER_DATA_PER_PAGE)
+            page_obj = paginator.get_page(request.GET.get("page"))
+            buildings = list(page_obj.object_list)
+        elif active_tab == "rooms":
+            filter_buildings = list(Building.objects.order_by("name"))
+            qs, selected_building_id, invalid_building = get_master_data_rooms(
+                request.GET.get("building"), search_query=search_query
+            )
+            if invalid_building:
+                alerts.append({"level": "error", "message": INVALID_FILTERS_MESSAGE})
+            paginator = Paginator(qs, MASTER_DATA_PER_PAGE)
+            page_obj = paginator.get_page(request.GET.get("page"))
+            rooms = list(page_obj.object_list)
+        else:
+            qs = get_master_data_categories(search_query=search_query)
+            paginator = Paginator(qs, MASTER_DATA_PER_PAGE)
+            page_obj = paginator.get_page(request.GET.get("page"))
+            categories = list(page_obj.object_list)
+
+        has_active_filters = bool(search_query or selected_building_id)
 
         return render(
             request,
@@ -831,13 +1317,17 @@ class MasterDataIndexView(AdminRequiredMixin, View):
                 "active_nav": "master-data",
                 "alerts": alerts,
                 "active_tab": active_tab,
+                "search_query": search_query,
+                "has_active_filters": has_active_filters,
+                "page_obj": page_obj,
                 "buildings": buildings,
+                "filter_buildings": filter_buildings,
                 "rooms": rooms,
                 "categories": categories,
                 "selected_building_id": selected_building_id,
-                "buildings_count": len(buildings),
-                "rooms_count": total_rooms_count,
-                "categories_count": len(categories),
+                "buildings_count": buildings_count,
+                "rooms_count": rooms_count,
+                "categories_count": categories_count,
             },
         )
 
@@ -1321,6 +1811,37 @@ class UserToggleActiveView(AdminRequiredMixin, View):
                     )
                     return redirect("dashboard:users")
 
+                if (
+                    target_user.role == User.Role.TECHNICIAN
+                    and target_user.is_active
+                ):
+                    open_count = ServiceRequest.objects.filter(
+                        technician=target_user,
+                        status__in=[
+                            ServiceRequest.Status.ASSIGNED,
+                            ServiceRequest.Status.IN_PROGRESS,
+                        ],
+                    ).count()
+                    if open_count > 0:
+                        requests_url = (
+                            f"{reverse('dashboard:requests')}?technician={target_user.pk}"
+                        )
+                        ticket_word = "ticket" if open_count == 1 else "tickets"
+                        messages.error(
+                            request,
+                            format_html(
+                                "Cannot deactivate technician {email} while assigned to "
+                                '{count} open {word}. <a href="{url}" class="underline font-semibold">'
+                                "View and reassign open tickets</a> first.",
+                                email=target_user.email,
+                                count=open_count,
+                                word=ticket_word,
+                                url=requests_url,
+                            ),
+                            extra_tags="safe_html",
+                        )
+                        return redirect("dashboard:users")
+
             target_user.is_active = desired_active
             target_user.save(update_fields=["is_active"])
 
@@ -1434,11 +1955,16 @@ class WebNotificationListView(AdminRequiredMixin, View):
 class WebNotificationMarkReadView(AdminRequiredMixin, View):
     """Mark a single notification owned by the current admin as read."""
 
+    http_method_names = ["post"]
+
     def post(self, request, pk):
         notif = get_object_or_404(Notification, pk=pk, user=request.user)
         if not notif.is_read:
             notif.is_read = True
             notif.save(update_fields=["is_read"])
+        next_raw = (request.POST.get("next") or "").strip()
+        if next_raw:
+            return redirect(get_safe_next_url(request, next_raw))
         unread_count = Notification.objects.filter(
             user=request.user, is_read=False
         ).count()
@@ -1450,26 +1976,92 @@ class WebNotificationMarkReadView(AdminRequiredMixin, View):
 class WebNotificationReadAllView(AdminRequiredMixin, View):
     """Mark all unread notifications for the current admin as read."""
 
+    http_method_names = ["post"]
+
     def post(self, request):
         Notification.objects.filter(user=request.user, is_read=False).update(
             is_read=True
         )
+        next_raw = (request.POST.get("next") or "").strip()
+        if next_raw:
+            messages.success(request, "All notifications marked as read.")
+            return redirect(get_safe_next_url(request, next_raw))
         return JsonResponse({"unread_count": 0})
 
 
-class ComingSoonView(AdminRequiredMixin, TemplateView):
-    template_name = "dashboard/coming_soon.html"
-    page_title = "Coming soon"
-    nav_key = ""
-    section_description = "This section is coming in the next step."
+class WebNotificationDeleteView(AdminRequiredMixin, View):
+    """Delete a single notification owned by the current admin."""
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context.update(
-            {
-                "page_title": self.page_title,
-                "active_nav": self.nav_key,
-                "section_description": self.section_description,
-            }
+    http_method_names = ["post"]
+
+    def post(self, request, pk):
+        notif = get_object_or_404(Notification, pk=pk, user=request.user)
+        notif.delete()
+        next_raw = (request.POST.get("next") or "").strip()
+        if next_raw:
+            messages.success(request, "Notification deleted.")
+            return redirect(get_safe_next_url(request, next_raw))
+        unread_count = Notification.objects.filter(
+            user=request.user, is_read=False
+        ).count()
+        return JsonResponse({"deleted": 1, "unread_count": unread_count})
+
+
+class WebNotificationClearReadView(AdminRequiredMixin, View):
+    """Delete all read notifications owned by the current admin."""
+
+    http_method_names = ["post"]
+
+    def post(self, request):
+        deleted_count, _ = Notification.objects.filter(
+            user=request.user, is_read=True
+        ).delete()
+        next_raw = (request.POST.get("next") or "").strip()
+        if next_raw:
+            messages.success(
+                request,
+                f"Cleared {deleted_count} read {'notification' if deleted_count == 1 else 'notifications'}.",
+            )
+            return redirect(get_safe_next_url(request, next_raw))
+        unread_count = Notification.objects.filter(
+            user=request.user, is_read=False
+        ).count()
+        return JsonResponse(
+            {"deleted": deleted_count, "unread_count": unread_count}
         )
-        return context
+
+
+class WebNotificationsPageView(AdminRequiredMixin, View):
+    """Paginated full notifications page for administrators."""
+
+    template_name = "dashboard/notifications.html"
+
+    def get(self, request):
+        raw_filter = (request.GET.get("filter") or "all").strip().lower()
+        active_filter = "unread" if raw_filter == "unread" else "all"
+
+        base_qs = Notification.objects.filter(user=request.user)
+        total_count = base_qs.count()
+        unread_count = base_qs.filter(is_read=False).count()
+        read_count = max(0, total_count - unread_count)
+
+        qs = base_qs.select_related("request").order_by("-created_at", "-id")
+        if active_filter == "unread":
+            qs = qs.filter(is_read=False)
+
+        paginator = Paginator(qs, NOTIFICATIONS_PER_PAGE)
+        page_obj = paginator.get_page(request.GET.get("page"))
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "page_title": "Notifications",
+                "active_nav": "notifications",
+                "active_filter": active_filter,
+                "total_count": total_count,
+                "unread_count": unread_count,
+                "read_count": read_count,
+                "page_obj": page_obj,
+            },
+        )

@@ -65,9 +65,15 @@
   </p>
 </section>
 
-<section aria-label="Key performance indicators" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+<section aria-label="Key performance indicators" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
   {% include "partials/kpi_card.html" with label="Pending" value=kpi_pending subtitle="Submitted, review, assigned" icon="inbox" %}
   {% include "partials/kpi_card.html" with label="In progress" value=kpi_in_progress subtitle="Active jobs right now" icon="wrench" %}
+  <a
+    href="{% url 'dashboard:requests' %}?overdue=true"
+    class="block rounded-card focus:outline-none focus:ring-2 focus:ring-accent"
+  >
+    {% include "partials/kpi_card.html" with label="Overdue SLA" value=kpi_overdue subtitle="Open past target · View all" icon="alert-triangle" %}
+  </a>
   {% include "partials/kpi_card.html" with label="Completed in period" value=kpi_completed subtitle=period_label icon="check-circle-2" %}
   {% include "partials/kpi_card.html" with label="Average turnaround" value=kpi_avg_turnaround unit="h" subtitle=turnaround_subtitle icon="clock" %}
 </section>
@@ -271,13 +277,14 @@
           <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
             <th scope="col" class="px-5 py-3">Request</th>
             <th scope="col" class="px-5 py-3">Status</th>
+            <th scope="col" class="px-5 py-3">SLA</th>
             <th scope="col" class="px-5 py-3">Priority</th>
             <th scope="col" class="px-5 py-3">Created</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border text-sm">
           {% for req in oldest_unresolved %}
-          <tr class="hover:bg-bg transition-colors duration-150">
+          <tr class="transition-colors duration-150 {% if req.sla_state == 'overdue' %}bg-alert-error-bg/40 hover:bg-alert-error-bg/60{% else %}hover:bg-bg{% endif %}">
             <td class="px-5 py-3.5 min-w-[12rem]">
               <p>
                 <a
@@ -291,6 +298,9 @@
             </td>
             <td class="px-5 py-3.5 whitespace-nowrap">
               {% include "partials/status_chip.html" with status=req.status %}
+            </td>
+            <td class="px-5 py-3.5 whitespace-nowrap">
+              {% include "partials/sla_pill.html" with state=req.sla_state %}
             </td>
             <td class="px-5 py-3.5 whitespace-nowrap">
               {% include "partials/priority_dot.html" with priority=req.priority %}

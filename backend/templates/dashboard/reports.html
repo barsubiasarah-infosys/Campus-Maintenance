@@ -76,13 +76,59 @@
   </p>
 </section>
 
-<section aria-label="Report summary KPIs" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+<section aria-label="Report summary KPIs" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
   {% include "partials/kpi_card.html" with label="Pending" value=kpi_pending subtitle="Current submitted, review, assigned" icon="inbox" %}
   {% include "partials/kpi_card.html" with label="Unresolved" value=kpi_unresolved subtitle="Current open backlog" icon="alert-circle" %}
   {% include "partials/kpi_card.html" with label="Created in period" value=kpi_created_in_range subtitle=period_label icon="file-plus" %}
   {% include "partials/kpi_card.html" with label="Completed in period" value=kpi_completed_in_range subtitle=period_label icon="check-circle-2" %}
   {% include "partials/kpi_card.html" with label="Average turnaround" value=kpi_avg_turnaround unit="h" subtitle=avg_turnaround_subtitle icon="clock" %}
   {% include "partials/kpi_card.html" with label="Median turnaround" value=kpi_median_turnaround unit="h" subtitle=median_turnaround_subtitle icon="timer" %}
+  {% include "partials/kpi_card.html" with label="SLA compliance" value=kpi_sla_compliance unit="%" subtitle="Resolved within target" icon="shield-check" %}
+  {% include "partials/kpi_card.html" with label="Average rating" value=kpi_avg_rating unit="/ 5" subtitle="Requester satisfaction" icon="star" %}
+</section>
+
+<section aria-label="SLA performance by priority" class="bg-surface border border-border rounded-card overflow-hidden">
+  <div class="px-5 py-4 border-b border-border flex flex-wrap items-center justify-between gap-2">
+    <div class="space-y-0.5">
+      <h2 class="text-base font-semibold text-ink">SLA compliance by priority</h2>
+      <p class="text-xs text-muted">
+        {{ kpi_sla_met|default:0 }} of {{ kpi_sla_evaluated|default:0 }} resolved tickets met target in period · {{ kpi_overdue_open|default:0 }} currently overdue
+      </p>
+    </div>
+    <p class="text-xs text-muted">{{ kpi_rated_count|default:0 }} rated ticket{% if kpi_rated_count != 1 %}s{% endif %} in period</p>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead>
+        <tr class="border-b border-border bg-bg text-xs font-medium text-muted">
+          <th scope="col" class="px-5 py-3">Priority</th>
+          <th scope="col" class="px-5 py-3 text-right">Target</th>
+          <th scope="col" class="px-5 py-3 text-right">Evaluated</th>
+          <th scope="col" class="px-5 py-3 text-right">Met</th>
+          <th scope="col" class="px-5 py-3 text-right">Breached</th>
+          <th scope="col" class="px-5 py-3 text-right">Overdue open</th>
+          <th scope="col" class="px-5 py-3 text-right">Compliance</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-border text-sm">
+        {% for row in sla_by_priority %}
+        <tr class="hover:bg-bg transition-colors duration-150">
+          <td class="px-5 py-3.5 whitespace-nowrap">
+            {% include "partials/priority_dot.html" with priority=row.priority %}
+          </td>
+          <td class="px-5 py-3.5 text-right text-muted tabular-nums">{{ row.target_hours }} h</td>
+          <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ row.evaluated }}</td>
+          <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ row.met }}</td>
+          <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ row.breached }}</td>
+          <td class="px-5 py-3.5 text-right font-medium tabular-nums {% if row.overdue_open %}text-alert-error-text{% else %}text-muted{% endif %}">{{ row.overdue_open }}</td>
+          <td class="px-5 py-3.5 text-right font-medium text-ink tabular-nums">
+            {% if row.compliance_pct is None %}—{% else %}{{ row.compliance_pct }}%{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section aria-label="Requests by status in period" class="bg-surface border border-border rounded-card p-5 space-y-4">
@@ -211,6 +257,7 @@
           <th scope="col" class="px-5 py-3 text-right">Open jobs</th>
           <th scope="col" class="px-5 py-3 text-right">This month</th>
           <th scope="col" class="px-5 py-3 text-right">In period</th>
+          <th scope="col" class="px-5 py-3 text-right">Avg rating</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-border text-sm">
@@ -228,6 +275,13 @@
           <td class="px-5 py-3.5 text-right font-medium text-ink tabular-nums">{{ tech.open_jobs }}</td>
           <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ tech.completed_this_month }}</td>
           <td class="px-5 py-3.5 text-right text-ink tabular-nums">{{ tech.completed_in_range }}</td>
+          <td class="px-5 py-3.5 text-right text-muted tabular-nums whitespace-nowrap">
+            {% if tech.avg_rating is None %}
+              —
+            {% else %}
+              {{ tech.avg_rating|floatformat:1 }} / 5 ({{ tech.rated_count }})
+            {% endif %}
+          </td>
         </tr>
         {% endfor %}
       </tbody>

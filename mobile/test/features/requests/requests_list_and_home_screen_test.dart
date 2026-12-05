@@ -42,11 +42,22 @@ class FakeRequestsRepository implements RequestsRepository {
   @override
   Future<PagedResponse<RequestSummary>> list({
     String? status,
+    List<RequestStatus>? statuses,
+    String? search,
+    String? priority,
+    int? categoryId,
+    int? buildingId,
+    bool overdueOnly = false,
+    String? ordering,
     int? page,
   }) async {
-    listCalls.add((status: status, page: page));
+    final effectiveStatus = resolveRequestStatusQuery(
+      status: status,
+      statuses: statuses,
+    );
+    listCalls.add((status: effectiveStatus, page: page));
     if (onList != null) {
-      return onList!(status: status, page: page);
+      return onList!(status: effectiveStatus, page: page);
     }
     return PagedResponse<RequestSummary>(
       count: 0,
@@ -97,7 +108,22 @@ class FakeRequestsRepository implements RequestsRepository {
   }
 
   @override
-  Future<RequestDetail> acknowledge({required int id, String? note}) {
+  Future<RequestDetail> acknowledge({
+    required int id,
+    String? note,
+    int? rating,
+    String? ratingFeedback,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> cancelRequest(int id, {required String reason}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestDetail> reopenRequest(int id, {required String reason}) {
     throw UnimplementedError();
   }
 
@@ -112,10 +138,23 @@ class FakeRequestsRepository implements RequestsRepository {
   }
 
   @override
+  Future<WorkLogItem> updateWorkLog({
+    required int requestId,
+    required int logId,
+    required String notes,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteWorkLog({required int requestId, required int logId}) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<RequestDetail> completeWork({
     required int id,
     required String completionNotes,
-    String? note,
   }) {
     throw UnimplementedError();
   }
@@ -125,6 +164,39 @@ class FakeRequestsRepository implements RequestsRepository {
     required int requestId,
     required PickedPhoto photo,
     required String kind,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteAttachment({
+    required int requestId,
+    required int attachmentId,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestComment> createComment({
+    required int requestId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RequestComment> updateComment({
+    required int requestId,
+    required int commentId,
+    required String body,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteComment({
+    required int requestId,
+    required int commentId,
   }) {
     throw UnimplementedError();
   }
@@ -467,10 +539,12 @@ void main() {
         expect(afterRefresh.hasMore, isTrue);
 
         // 5. Filter change reloads from page 1 with exact schema status value.
-        await notifier.setFilter(RequestStatusFilter.underReview);
-        final afterFilter = container
-            .read(requestsListControllerProvider)
-            .requireValue;
+        container
+            .read(selectedRequestStatusFilterProvider.notifier)
+            .select(RequestStatusFilter.underReview);
+        final afterFilter = await container.read(
+          requestsListControllerProvider.future,
+        );
         expect(afterFilter.items.single.id, 99);
         expect(repo.listCalls.last, (status: 'under_review', page: 1));
       });

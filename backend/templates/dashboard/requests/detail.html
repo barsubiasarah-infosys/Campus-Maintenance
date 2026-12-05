@@ -1,6 +1,15 @@
 {% extends "base.html" %}
 
 {% block topbar_actions %}
+{% if can_edit_request %}
+<a
+  href="{% url 'dashboard:request-edit' req.pk %}"
+  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+>
+  <i data-lucide="pencil" class="h-4 w-4 text-muted" aria-hidden="true"></i>
+  <span>Edit request</span>
+</a>
+{% endif %}
 <a
   href="{% url 'dashboard:requests' %}"
   class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
@@ -17,6 +26,7 @@
       <div class="flex flex-wrap items-center gap-2.5">
         <span class="text-xs font-medium text-muted">{{ req.reference_no }}</span>
         {% include "partials/status_chip.html" with status=req.status %}
+        {% include "partials/sla_pill.html" with state=sla_state %}
         {% include "partials/priority_dot.html" with priority=req.priority %}
       </div>
       <h2 class="text-lg sm:text-xl font-semibold text-ink break-words">{{ req.title }}</h2>
@@ -69,6 +79,9 @@
     <div class="space-y-0.5">
       <dt class="text-xs font-medium text-muted">Key timestamps</dt>
       <dd class="text-xs text-muted space-y-0.5">
+        {% if req.sla_due_at %}
+          <p>SLA due: <time datetime="{{ req.sla_due_at|date:'c' }}">{{ req.sla_due_at|date:"M d, Y g:i A" }}</time></p>
+        {% endif %}
         {% if req.assigned_at %}
           <p>Assigned: <time datetime="{{ req.assigned_at|date:'c' }}">{{ req.assigned_at|date:"M d, Y g:i A" }}</time></p>
         {% endif %}
@@ -81,7 +94,13 @@
         {% if req.closed_at %}
           <p>Closed: <time datetime="{{ req.closed_at|date:'c' }}">{{ req.closed_at|date:"M d, Y g:i A" }}</time></p>
         {% endif %}
-        {% if not req.assigned_at and not req.started_at and not req.completed_at and not req.closed_at %}
+        {% if req.cancelled_at %}
+          <p>Cancelled: <time datetime="{{ req.cancelled_at|date:'c' }}">{{ req.cancelled_at|date:"M d, Y g:i A" }}</time></p>
+        {% endif %}
+        {% if req.rejected_at %}
+          <p>Rejected: <time datetime="{{ req.rejected_at|date:'c' }}">{{ req.rejected_at|date:"M d, Y g:i A" }}</time></p>
+        {% endif %}
+        {% if not req.assigned_at and not req.started_at and not req.completed_at and not req.closed_at and not req.cancelled_at and not req.rejected_at %}
           <p>—</p>
         {% endif %}
       </dd>
@@ -110,24 +129,74 @@
         <p class="text-sm text-ink whitespace-pre-line">{{ req.completion_notes }}</p>
       </div>
       {% endif %}
+
+      {% if req.resolution_reason %}
+      <div class="pt-4 border-t border-border space-y-1.5">
+        <h3 class="text-sm font-semibold text-ink">
+          {% if req.status == "cancelled" %}
+            Cancellation reason
+          {% elif req.status == "rejected" %}
+            Rejection reason
+          {% else %}
+            Resolution / reopen reason
+          {% endif %}
+        </h3>
+        <p class="text-sm text-ink whitespace-pre-line">{{ req.resolution_reason }}</p>
+      </div>
+      {% endif %}
     </section>
 
     <section aria-label="Photos" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-6">
-      <h3 class="text-base font-semibold text-ink">Photos</h3>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h3 class="text-base font-semibold text-ink">Photos</h3>
+      </div>
+
+      {% if can_manage_attachments and attachment_upload_form %}
+      <form
+        method="post"
+        action="{% url 'dashboard:request-attachment-upload' req.pk %}"
+        enctype="multipart/form-data"
+        class="p-4 rounded-control border border-border bg-bg space-y-3"
+      >
+        {% csrf_token %}
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+          <div>
+            {% include "partials/form_field.html" with field=attachment_upload_form.kind %}
+          </div>
+          <div class="sm:col-span-2">
+            {% include "partials/form_field.html" with field=attachment_upload_form.file %}
+          </div>
+        </div>
+        <div class="flex justify-end">
+          <button
+            type="submit"
+            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+          >
+            <i data-lucide="upload" class="h-3.5 w-3.5 text-muted" aria-hidden="true"></i>
+            <span>Upload photo</span>
+          </button>
+        </div>
+      </form>
+      {% endif %}
 
       <div class="space-y-3">
         <h4 class="text-sm font-medium text-ink">Evidence</h4>
-        {% include "partials/photo_gallery.html" with attachments=evidence_attachments gallery_id="evidence-gallery" empty_message="No evidence photos uploaded" %}
+        {% include "partials/photo_gallery.html" with attachments=evidence_attachments gallery_id="evidence-gallery" empty_message="No evidence photos uploaded" request_pk=req.pk can_delete=can_manage_attachments %}
       </div>
 
       <div class="pt-4 border-t border-border space-y-3">
         <h4 class="text-sm font-medium text-ink">Before</h4>
-        {% include "partials/photo_gallery.html" with attachments=before_attachments gallery_id="before-gallery" empty_message="No before photos uploaded" %}
+        {% include "partials/photo_gallery.html" with attachments=before_attachments gallery_id="before-gallery" empty_message="No before photos uploaded" request_pk=req.pk can_delete=can_manage_attachments %}
       </div>
 
       <div class="pt-4 border-t border-border space-y-3">
-        <h4 class="text-sm font-medium text-ink">After</h4>
-        {% include "partials/photo_gallery.html" with attachments=after_attachments gallery_id="after-gallery" empty_message="No after photos uploaded" %}
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h4 class="text-sm font-medium text-ink">After</h4>
+          {% if sole_after_locked and after_attachments %}
+            <span class="text-xs text-muted">At least one after photo is required while completed</span>
+          {% endif %}
+        </div>
+        {% include "partials/photo_gallery.html" with attachments=after_attachments gallery_id="after-gallery" empty_message="No after photos uploaded" request_pk=req.pk can_delete=can_manage_attachments lock_delete=sole_after_locked %}
       </div>
     </section>
 
@@ -141,8 +210,28 @@
       {% if work_logs %}
         <ol class="divide-y divide-border">
           {% for log in work_logs %}
-          <li class="py-3.5 first:pt-0 last:pb-0 space-y-1">
-            <p class="text-sm text-ink whitespace-pre-line">{{ log.notes }}</p>
+          <li class="py-3.5 first:pt-0 last:pb-0 space-y-1.5">
+            <div class="flex items-start justify-between gap-3">
+              <p class="text-sm text-ink whitespace-pre-line">{{ log.notes }}</p>
+              {% if can_moderate_worklogs %}
+              <div class="inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-modal-open="edit-worklog-modal-{{ log.pk }}"
+                  class="px-2.5 py-1 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  data-modal-open="confirm-delete-worklog-{{ log.pk }}"
+                  class="px-2.5 py-1 rounded-control border border-border bg-surface text-xs font-medium text-alert-error-text hover:bg-alert-error-bg transition-colors duration-150"
+                >
+                  Delete
+                </button>
+              </div>
+              {% endif %}
+            </div>
             <p class="text-xs text-muted">
               {{ log.technician.get_full_name|default:log.technician.email }}
               <span aria-hidden="true">·</span>
@@ -151,8 +240,216 @@
           </li>
           {% endfor %}
         </ol>
+
+        {% if can_moderate_worklogs %}
+          {% for log in work_logs %}
+            <div
+              id="edit-worklog-modal-{{ log.pk }}"
+              role="dialog"
+              aria-modal="true"
+              aria-hidden="true"
+              aria-labelledby="edit-worklog-title-{{ log.pk }}"
+              class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
+            >
+              <div data-modal-backdrop class="fixed inset-0 cf-backdrop" aria-hidden="true"></div>
+              <div class="relative z-10 w-full max-w-md bg-surface border border-border rounded-card p-6 space-y-4">
+                <div class="flex items-start justify-between gap-4">
+                  <h2 id="edit-worklog-title-{{ log.pk }}" class="text-base font-semibold text-ink">Edit work log</h2>
+                  <button
+                    type="button"
+                    data-modal-close
+                    aria-label="Close dialog"
+                    class="inline-flex h-8 w-8 items-center justify-center rounded-control text-muted hover:text-ink hover:bg-bg transition-colors duration-150 shrink-0"
+                  >
+                    <i data-lucide="x" class="h-4 w-4" aria-hidden="true"></i>
+                  </button>
+                </div>
+                <form method="post" action="{% url 'dashboard:request-worklog-edit' req.pk log.pk %}" class="space-y-4">
+                  {% csrf_token %}
+                  <div class="space-y-1">
+                    <label for="id_worklog_notes_{{ log.pk }}" class="block text-xs font-medium text-muted">Work log notes</label>
+                    <div class="cf-field-control">
+                      <textarea id="id_worklog_notes_{{ log.pk }}" name="notes" rows="3" data-modal-initial-focus required>{{ log.notes }}</textarea>
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-end gap-3 pt-2 border-t border-border">
+                    <button
+                      type="button"
+                      data-modal-close
+                      class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+                    >
+                      Save changes
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            {% url 'dashboard:request-worklog-delete' req.pk log.pk as delete_log_url %}
+            {% with log_pk_str=log.pk|stringformat:"s" %}
+              {% include "partials/confirm_modal.html" with modal_id="confirm-delete-worklog-"|add:log_pk_str title="Delete work log" message="Delete this technician work log entry permanently?" action_url=delete_log_url confirm_label="Delete work log" tone="danger" %}
+            {% endwith %}
+          {% endfor %}
+        {% endif %}
       {% else %}
         {% include "partials/empty_state.html" with icon="file-text" title="No work logs yet" description="Technician work notes recorded during repairs will appear here." %}
+      {% endif %}
+    </section>
+
+    {% if req.rating %}
+    <section aria-label="Satisfaction rating" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-base font-semibold text-ink">Requester satisfaction rating</h3>
+        <span class="inline-flex items-center gap-1 rounded-pill px-2.5 py-0.5 text-xs font-semibold bg-accent-soft text-accent tabular-nums">
+          {{ req.rating }} / 5
+        </span>
+      </div>
+      {% if req.rating_feedback %}
+        <p class="text-sm text-ink whitespace-pre-line">{{ req.rating_feedback }}</p>
+      {% else %}
+        <p class="text-xs text-muted">No written feedback provided.</p>
+      {% endif %}
+      {% if req.rated_at %}
+        <p class="text-xs text-muted">
+          Rated on <time datetime="{{ req.rated_at|date:'c' }}">{{ req.rated_at|date:"M d, Y g:i A" }}</time>
+        </p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section aria-label="Discussion" class="bg-surface border border-border rounded-card p-5 sm:p-6 space-y-4">
+      <h3 class="text-base font-semibold text-ink">Discussion</h3>
+      {% if comments %}
+        <ol class="divide-y divide-border">
+          {% for comment in comments %}
+          <li class="py-3.5 first:pt-0 last:pb-0 space-y-1.5">
+            <div class="flex items-start justify-between gap-3">
+              <div class="space-y-1 min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-semibold text-ink">{{ comment.author.get_full_name|default:comment.author.email }}</span>
+                  <span class="inline-flex items-center rounded-pill border border-border bg-bg px-2 py-0.5 text-[11px] font-medium text-muted capitalize">
+                    {{ comment.author.role }}
+                  </span>
+                  <time class="text-muted" datetime="{{ comment.created_at|date:'c' }}">{{ comment.created_at|date:"M d, Y g:i A" }}</time>
+                  {% if comment.is_edited %}
+                    <span class="text-muted">(edited)</span>
+                  {% endif %}
+                </div>
+                <p class="text-sm text-ink whitespace-pre-line break-words">{{ comment.body }}</p>
+              </div>
+              {% if comment.can_edit or comment.can_delete %}
+              <div class="inline-flex items-center gap-1.5 shrink-0">
+                {% if comment.can_edit %}
+                <button
+                  type="button"
+                  data-modal-open="edit-comment-modal-{{ comment.pk }}"
+                  class="px-2.5 py-1 rounded-control border border-border bg-surface text-xs font-medium text-ink hover:bg-bg transition-colors duration-150"
+                >
+                  Edit
+                </button>
+                {% endif %}
+                {% if comment.can_delete %}
+                <button
+                  type="button"
+                  data-modal-open="confirm-delete-comment-{{ comment.pk }}"
+                  class="px-2.5 py-1 rounded-control border border-border bg-surface text-xs font-medium text-alert-error-text hover:bg-alert-error-bg transition-colors duration-150"
+                >
+                  Delete
+                </button>
+                {% endif %}
+              </div>
+              {% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+
+        {% for comment in comments %}
+          {% if comment.can_edit %}
+          <div
+            id="edit-comment-modal-{{ comment.pk }}"
+            role="dialog"
+            aria-modal="true"
+            aria-hidden="true"
+            aria-labelledby="edit-comment-title-{{ comment.pk }}"
+            class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
+          >
+            <div data-modal-backdrop class="fixed inset-0 cf-backdrop" aria-hidden="true"></div>
+            <div class="relative z-10 w-full max-w-md bg-surface border border-border rounded-card p-6 space-y-4">
+              <div class="flex items-start justify-between gap-4">
+                <h2 id="edit-comment-title-{{ comment.pk }}" class="text-base font-semibold text-ink">Edit comment</h2>
+                <button
+                  type="button"
+                  data-modal-close
+                  aria-label="Close dialog"
+                  class="inline-flex h-8 w-8 items-center justify-center rounded-control text-muted hover:text-ink hover:bg-bg transition-colors duration-150 shrink-0"
+                >
+                  <i data-lucide="x" class="h-4 w-4" aria-hidden="true"></i>
+                </button>
+              </div>
+              <form method="post" action="{% url 'dashboard:request-comment-edit' req.pk comment.pk %}" class="space-y-4">
+                {% csrf_token %}
+                <div class="space-y-1">
+                  <label for="id_comment_edit_body_{{ comment.pk }}" class="block text-xs font-medium text-muted">Comment</label>
+                  <div class="cf-field-control">
+                    <textarea id="id_comment_edit_body_{{ comment.pk }}" name="body" rows="3" maxlength="2000" data-modal-initial-focus required>{{ comment.body }}</textarea>
+                  </div>
+                </div>
+                <div class="flex items-center justify-end gap-3 pt-2 border-t border-border">
+                  <button
+                    type="button"
+                    data-modal-close
+                    class="px-4 py-2 rounded-control border border-border bg-surface text-sm font-medium text-ink hover:bg-bg transition-colors duration-150"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    class="px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+                  >
+                    Save changes
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+          {% endif %}
+
+          {% if comment.can_delete %}
+            {% url 'dashboard:request-comment-delete' req.pk comment.pk as delete_comment_url %}
+            {% with comment_pk_str=comment.pk|stringformat:"s" %}
+              {% include "partials/confirm_modal.html" with modal_id="confirm-delete-comment-"|add:comment_pk_str title="Delete comment" message="Delete this discussion comment permanently?" action_url=delete_comment_url confirm_label="Delete comment" tone="danger" %}
+            {% endwith %}
+          {% endif %}
+        {% endfor %}
+      {% else %}
+        {% include "partials/empty_state.html" with icon="message-square" title="No comments yet" description="Use discussion comments to coordinate with the requester and assigned technician." %}
+      {% endif %}
+
+      {% if can_post_comment and comment_form %}
+      <form
+        method="post"
+        action="{% url 'dashboard:request-comment-create' req.pk %}"
+        class="pt-4 border-t border-border space-y-3"
+      >
+        {% csrf_token %}
+        {% include "partials/form_field.html" with field=comment_form.body %}
+        <div class="flex justify-end">
+          <button
+            type="submit"
+            class="inline-flex items-center gap-2 px-4 py-2 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+          >
+            <i data-lucide="send" class="h-4 w-4" aria-hidden="true"></i>
+            <span>Post comment</span>
+          </button>
+        </div>
+      </form>
       {% endif %}
     </section>
   </div>
@@ -214,6 +511,35 @@
       {% include "partials/confirm_modal.html" with modal_id="confirm-assign-modal" title="Assign technician" message="Assign the selected technician to this request and notify them?" form_id="assign-request-form" confirm_label="Confirm assignment" %}
     {% endif %}
 
+    {% if "reassign" in web_actions and reassign_form %}
+      <section class="bg-surface border border-border rounded-card p-5 space-y-4">
+        <div class="space-y-0.5">
+          <h3 class="text-base font-semibold text-ink">Reassign technician</h3>
+          <p class="text-xs text-muted">Transfer this request to another active technician and reset job start if in progress.</p>
+        </div>
+
+        <form
+          id="reassign-request-form"
+          method="post"
+          action="{% url 'dashboard:request-action-reassign' req.pk %}"
+          class="space-y-4"
+        >
+          {% csrf_token %}
+          {% include "partials/form_field.html" with field=reassign_form.technician %}
+          {% include "partials/form_field.html" with field=reassign_form.reason %}
+          <button
+            type="button"
+            data-modal-open="confirm-reassign-modal"
+            class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control bg-accent text-surface text-sm font-medium hover:opacity-90 transition-opacity duration-150"
+          >
+            Reassign technician
+          </button>
+        </form>
+      </section>
+
+      {% include "partials/confirm_modal.html" with modal_id="confirm-reassign-modal" title="Reassign technician" message="Reassign this request to the selected technician and notify both technicians and the requester?" form_id="reassign-request-form" confirm_label="Confirm reassignment" %}
+    {% endif %}
+
     {% if "set_priority" in web_actions and priority_form %}
       <section class="bg-surface border border-border rounded-card p-5 space-y-4">
         <div class="space-y-0.5">
@@ -261,6 +587,34 @@
       </section>
 
       {% include "partials/confirm_modal.html" with modal_id="confirm-close-modal" title="Close request" message="Mark this completed request as closed? This completes the workflow." form_id="close-request-form" confirm_label="Confirm close" %}
+    {% endif %}
+
+    {% if "reject" in web_actions and reject_form %}
+      <section class="bg-surface border border-border rounded-card p-5 space-y-4">
+        <div class="space-y-0.5">
+          <h3 class="text-base font-semibold text-ink">Reject request</h3>
+          <p class="text-xs text-muted">Decline invalid or duplicate requests with a clear explanation for the requester.</p>
+        </div>
+
+        <form
+          id="reject-request-form"
+          method="post"
+          action="{% url 'dashboard:request-action-reject' req.pk %}"
+          class="space-y-4"
+        >
+          {% csrf_token %}
+          {% include "partials/form_field.html" with field=reject_form.reason %}
+          <button
+            type="button"
+            data-modal-open="confirm-reject-modal"
+            class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-control border border-danger bg-surface text-sm font-medium text-danger hover:bg-alert-error-bg transition-colors duration-150"
+          >
+            Reject request
+          </button>
+        </form>
+      </section>
+
+      {% include "partials/confirm_modal.html" with modal_id="confirm-reject-modal" title="Reject request" message="Reject this maintenance request and notify the requester? Rejected requests are terminal." form_id="reject-request-form" confirm_label="Confirm reject" tone="danger" %}
     {% endif %}
   </aside>
 </div>

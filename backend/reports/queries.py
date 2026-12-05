@@ -1,6 +1,7 @@
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db.models import (
     Aggregate,
     Avg,
@@ -51,6 +52,7 @@ def _duration_to_hours(duration):
 
 def get_summary_report(*, date_from=None, date_to=None):
     start_dt, end_dt = parse_date_range(date_from, date_to)
+    now = timezone.now()
 
     created_q = Q()
     if start_dt is not None:
@@ -64,14 +66,28 @@ def get_summary_report(*, date_from=None, date_to=None):
     if end_dt is not None:
         completed_q &= Q(completed_at__lte=end_dt)
 
+    rated_q = Q(rating__isnull=False)
+    if start_dt is not None:
+        rated_q &= Q(rated_at__gte=start_dt)
+    if end_dt is not None:
+        rated_q &= Q(rated_at__lte=end_dt)
+
+    overdue_open_q = Q(status__in=UNRESOLVED_STATUSES, sla_due_at__lt=now)
+    sla_met_q = completed_q & Q(completed_at__lte=F("sla_due_at"))
+
     agg = ServiceRequest.objects.aggregate(
         current_pending=Count("id", filter=Q(status__in=PENDING_STATUSES)),
         current_in_progress=Count(
             "id", filter=Q(status=ServiceRequest.Status.IN_PROGRESS)
         ),
         current_unresolved=Count("id", filter=Q(status__in=UNRESOLVED_STATUSES)),
+        current_overdue_open=Count("id", filter=overdue_open_q),
         created_in_range=Count("id", filter=created_q),
         completed_in_range=Count("id", filter=completed_q),
+        sla_evaluated_count=Count("id", filter=completed_q),
+        sla_met_count=Count("id", filter=sla_met_q),
+        rated_count=Count("id", filter=rated_q),
+        avg_rating=Avg("rating", filter=rated_q),
         range_unresolved=Count(
             "id", filter=created_q & Q(status__in=UNRESOLVED_STATUSES)
         ),
@@ -102,7 +118,65 @@ def get_summary_report(*, date_from=None, date_to=None):
             "id",
             filter=created_q & Q(status=ServiceRequest.Status.CLOSED),
         ),
+        status_cancelled=Count(
+            "id",
+            filter=created_q & Q(status=ServiceRequest.Status.CANCELLED),
+        ),
+        status_rejected=Count(
+            "id",
+            filter=created_q & Q(status=ServiceRequest.Status.REJECTED),
+        ),
     )
+
+    sla_evaluated = agg["sla_evaluated_count"]
+    sla_met = agg["sla_met_count"]
+    sla_compliance_pct = (
+        round((sla_met / sla_evaluated) * 100.0, 1) if sla_evaluated > 0 else None
+    )
+    avg_rating = (
+        round(float(agg["avg_rating"]), 1) if agg["avg_rating"] is not None else None
+    )
+
+    priority_rows = (
+        ServiceRequest.objects.values("priority")
+        .annotate(
+            evaluated=Count("id", filter=completed_q),
+            met=Count("id", filter=sla_met_q),
+            overdue_open=Count("id", filter=overdue_open_q),
+        )
+    )
+    priority_map = {row["priority"]: row for row in priority_rows}
+    target_hours = getattr(
+        settings,
+        "SLA_TARGET_HOURS",
+        {"urgent": 4, "high": 24, "medium": 72, "low": 168},
+    )
+    priority_order = (
+        (ServiceRequest.Priority.URGENT, "Urgent"),
+        (ServiceRequest.Priority.HIGH, "High"),
+        (ServiceRequest.Priority.MEDIUM, "Medium"),
+        (ServiceRequest.Priority.LOW, "Low"),
+    )
+    sla_by_priority = []
+    for p_val, p_label in priority_order:
+        row = priority_map.get(p_val) or {}
+        p_eval = row.get("evaluated", 0)
+        p_met = row.get("met", 0)
+        p_overdue = row.get("overdue_open", 0)
+        sla_by_priority.append(
+            {
+                "priority": p_val,
+                "label": p_label,
+                "target_hours": target_hours.get(p_val, 72),
+                "evaluated": p_eval,
+                "met": p_met,
+                "breached": max(0, p_eval - p_met),
+                "overdue_open": p_overdue,
+                "compliance_pct": (
+                    round((p_met / p_eval) * 100.0, 1) if p_eval > 0 else None
+                ),
+            }
+        )
 
     oldest_unresolved = (
         ServiceRequest.objects.filter(status__in=UNRESOLVED_STATUSES)
@@ -122,6 +196,7 @@ def get_summary_report(*, date_from=None, date_to=None):
             "pending_count": agg["current_pending"],
             "in_progress_count": agg["current_in_progress"],
             "unresolved_count": agg["current_unresolved"],
+            "overdue_open_count": agg["current_overdue_open"],
             "oldest_unresolved": oldest_unresolved,
         },
         "range": {
@@ -129,6 +204,12 @@ def get_summary_report(*, date_from=None, date_to=None):
             "completed_in_range": agg["completed_in_range"],
             "unresolved_count": agg["range_unresolved"],
             "completed_count": agg["range_completed"],
+            "sla_evaluated_count": sla_evaluated,
+            "sla_met_count": sla_met,
+            "sla_compliance_pct": sla_compliance_pct,
+            "sla_by_priority": sla_by_priority,
+            "avg_rating": avg_rating,
+            "rated_count": agg["rated_count"],
             "by_status": {
                 ServiceRequest.Status.SUBMITTED: agg["status_submitted"],
                 ServiceRequest.Status.UNDER_REVIEW: agg["status_under_review"],
@@ -136,6 +217,8 @@ def get_summary_report(*, date_from=None, date_to=None):
                 ServiceRequest.Status.IN_PROGRESS: agg["status_in_progress"],
                 ServiceRequest.Status.COMPLETED: agg["status_completed"],
                 ServiceRequest.Status.CLOSED: agg["status_closed"],
+                ServiceRequest.Status.CANCELLED: agg["status_cancelled"],
+                ServiceRequest.Status.REJECTED: agg["status_rejected"],
             },
         },
     }
@@ -206,6 +289,12 @@ def get_workload_report(*, date_from=None, date_to=None):
     if end_dt is not None:
         completed_range_q &= Q(assigned_requests__completed_at__lte=end_dt)
 
+    rated_range_q = Q(assigned_requests__rating__isnull=False)
+    if start_dt is not None:
+        rated_range_q &= Q(assigned_requests__rated_at__gte=start_dt)
+    if end_dt is not None:
+        rated_range_q &= Q(assigned_requests__rated_at__lte=end_dt)
+
     return (
         User.objects.filter(role=User.Role.TECHNICIAN, is_active=True)
         .annotate(
@@ -229,6 +318,14 @@ def get_workload_report(*, date_from=None, date_to=None):
             completed_in_range=Count(
                 "assigned_requests",
                 filter=completed_range_q,
+            ),
+            rated_count=Count(
+                "assigned_requests",
+                filter=rated_range_q,
+            ),
+            avg_rating=Avg(
+                "assigned_requests__rating",
+                filter=rated_range_q,
             ),
         )
         .order_by("first_name", "last_name", "email")

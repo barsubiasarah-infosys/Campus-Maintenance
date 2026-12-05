@@ -139,6 +139,13 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 TOKEN_TTL = timedelta(days=7)
 DEMO_PASSWORD = env("DEMO_PASSWORD")
 
+SLA_TARGET_HOURS = {
+    "urgent": 4,
+    "high": 24,
+    "medium": 72,
+    "low": 168,
+}
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "accounts.authentication.ExpiringTokenAuthentication",

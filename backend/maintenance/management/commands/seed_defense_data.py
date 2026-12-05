@@ -14,11 +14,18 @@ from accounts.models import User
 from facilities.models import Building, Category, Room
 from maintenance.models import (
     RequestAttachment,
+    RequestComment,
     ServiceRequest,
     StatusHistory,
     WorkLog,
 )
-from maintenance.services import create_request, set_priority, transition_request
+from maintenance.services import (
+    acknowledge_request,
+    create_comment,
+    create_request,
+    set_priority,
+    transition_request,
+)
 from notifications.models import Notification
 
 DEFENSE_CATEGORIES = [
@@ -784,13 +791,13 @@ DEFENSE_TICKETS: list[TicketSpec] = [
     TicketSpec(
         "Broken window stay arm in CBDEM Case Study Room",
         "Casement window friction stay bent out of track, preventing closure against rain.",
-        "Building/Structure", "CBDEM", 1, "high", "submitted", 39,
+        "Building/Structure", "CBDEM", 1, "high", "cancelled", 39,
         has_evidence=True,
     ),
     TicketSpec(
         "Damaged podium power strip cord strain relief in CAS AVR",
         "Outer rubber jacket pulled free from plug collar on lecturer podium strip.",
-        "Electrical", "CAS", 1, "high", "under_review", 41,
+        "Electrical", "CAS", 1, "high", "rejected", 41,
         has_evidence=True,
     ),
 ]
@@ -1044,6 +1051,8 @@ class Command(BaseCommand):
 
         status_rank = {
             ServiceRequest.Status.SUBMITTED: 0,
+            ServiceRequest.Status.CANCELLED: 0,
+            ServiceRequest.Status.REJECTED: 1,
             ServiceRequest.Status.UNDER_REVIEW: 1,
             ServiceRequest.Status.ASSIGNED: 2,
             ServiceRequest.Status.IN_PROGRESS: 3,
@@ -1099,7 +1108,17 @@ class Command(BaseCommand):
 
                 step_time = created_at
 
-                if target_level >= 1:
+                if spec.status == ServiceRequest.Status.CANCELLED:
+                    from maintenance.services import cancel_request
+
+                    step_time = min(step_time + timedelta(hours=2), ceiling - timedelta(minutes=8))
+                    req = cancel_request(
+                        requester,
+                        req,
+                        "Withdrawn by requester after unit custodian adjusted hardware.",
+                        at=step_time,
+                    )
+                elif target_level >= 1:
                     delta_h = 1.0 if spec.days_ago <= 3 else float(rng.randint(2, 6))
                     step_time = min(step_time + timedelta(hours=delta_h), ceiling - timedelta(minutes=8))
                     req = transition_request(
@@ -1109,6 +1128,16 @@ class Command(BaseCommand):
                         note=spec.review_note or f"Reviewed intake details for {building.code}.",
                         at=step_time,
                     )
+                    if spec.status == ServiceRequest.Status.REJECTED:
+                        from maintenance.services import reject_request
+
+                        step_time = min(step_time + timedelta(hours=1), ceiling - timedelta(minutes=6))
+                        req = reject_request(
+                            admin,
+                            req,
+                            "Portable power strip belongs to department AV inventory; referred to AV office.",
+                            at=step_time,
+                        )
 
                 if spec.escalate_priority and target_level >= 1:
                     step_time = min(step_time + timedelta(minutes=25), ceiling - timedelta(minutes=6))
@@ -1157,6 +1186,19 @@ class Command(BaseCommand):
                         notes=spec.work_note or "Isolated affected fixture and inspected parts.",
                         at=min(step_time + timedelta(minutes=20), ceiling - timedelta(minutes=3)),
                     )
+                    if idx % 4 == 0:
+                        create_comment(
+                            tech,
+                            req,
+                            "Started on-site troubleshooting and verified affected unit.",
+                            at=min(step_time + timedelta(minutes=25), ceiling - timedelta(minutes=3)),
+                        )
+                        create_comment(
+                            requester,
+                            req,
+                            "Thanks for the update — please let us know once testing is done.",
+                            at=min(step_time + timedelta(minutes=30), ceiling - timedelta(minutes=3)),
+                        )
 
                 if target_level >= 4:
                     # Vary resolution speed by priority for natural turnaround analytics
@@ -1200,19 +1242,37 @@ class Command(BaseCommand):
                 if target_level >= 5:
                     ack_hours = 2.0 if spec.days_ago <= 5 else float(rng.randint(2, 16))
                     step_time = min(step_time + timedelta(hours=ack_hours), ceiling)
-                    closer = requester if spec.ack_by_requester else admin
                     close_note = (
                         "Verified repaired on site and confirmed normal operation. Thank you!"
                         if spec.ack_by_requester
                         else "Closed after facilities supervisor post-repair verification."
                     )
-                    req = transition_request(
-                        req,
-                        ServiceRequest.Status.CLOSED,
-                        closer,
-                        note=close_note,
-                        at=step_time,
-                    )
+                    if spec.ack_by_requester:
+                        rating_choices = [5, 5, 4, 5, 3, 4, 5, 2, 4, 1]
+                        feedback_map = {
+                            5: "Prompt response and clean repair work.",
+                            4: "Resolved neatly with clear communication.",
+                            3: "Repair works as expected.",
+                            2: "Fixed, but response took longer than hoped.",
+                            1: "Delayed repair impacted scheduled classes.",
+                        }
+                        rating_val = rating_choices[idx % len(rating_choices)]
+                        req = acknowledge_request(
+                            req,
+                            requester,
+                            note=close_note,
+                            rating=rating_val,
+                            rating_feedback=feedback_map[rating_val],
+                            at=step_time,
+                        )
+                    else:
+                        req = transition_request(
+                            req,
+                            ServiceRequest.Status.CLOSED,
+                            admin,
+                            note=close_note,
+                            at=step_time,
+                        )
 
                 # Mark historical notifications (> 7 days old) as read so unread badges stay realistic
                 Notification.objects.filter(
@@ -1223,5 +1283,46 @@ class Command(BaseCommand):
             created_count += 1
             if created_count % 20 == 0:
                 self.stdout.write(f"  ...seeded {created_count} defense tickets ({photos_uploaded} photos)")
+
+        # Idempotent backfill for already-seeded defense databases
+        if not RequestComment.objects.exists():
+            sample_open = list(
+                ServiceRequest.objects.filter(
+                    status__in=[
+                        ServiceRequest.Status.ASSIGNED,
+                        ServiceRequest.Status.IN_PROGRESS,
+                    ]
+                )
+                .select_related("requester", "technician")
+                .order_by("id")[:6]
+            )
+            for req in sample_open:
+                create_comment(
+                    admin,
+                    req,
+                    "Please coordinate access with the building custodian before starting work.",
+                )
+                if req.technician is not None:
+                    create_comment(
+                        req.technician,
+                        req,
+                        "Acknowledged — bringing replacement parts to the room now.",
+                    )
+
+        if not ServiceRequest.objects.filter(rating__isnull=False).exists():
+            acked_closed = list(
+                ServiceRequest.objects.filter(
+                    status=ServiceRequest.Status.CLOSED,
+                    acknowledged_at__isnull=False,
+                ).order_by("id")[:20]
+            )
+            rating_choices = [5, 5, 4, 5, 3, 4, 5, 2, 4, 1]
+            for i, req in enumerate(acked_closed):
+                rating_val = rating_choices[i % len(rating_choices)]
+                ServiceRequest.objects.filter(pk=req.pk).update(
+                    rating=rating_val,
+                    rating_feedback="Confirmed completed repair and submitted rating.",
+                    rated_at=req.acknowledged_at or req.closed_at or now,
+                )
 
         return created_count, skipped_count, photos_uploaded

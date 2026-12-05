@@ -17,12 +17,18 @@ from accounts.views import (
 )
 from facilities.views import BuildingListView, CategoryListView, RoomListView
 from maintenance.views import (
+    ServiceRequestAttachmentDetailView,
     ServiceRequestAttachmentListCreateView,
+    ServiceRequestCommentDetailView,
+    ServiceRequestCommentListCreateView,
     ServiceRequestHistoryListView,
     ServiceRequestViewSet,
+    ServiceRequestWorkLogDetailView,
     ServiceRequestWorkLogListCreateView,
 )
 from notifications.views import (
+    NotificationClearReadView,
+    NotificationDeleteView,
     NotificationListView,
     NotificationReadAllView,
     NotificationReadView,
@@ -76,6 +82,11 @@ v1_urlpatterns = [
         name="api-notifications-read-all",
     ),
     path(
+        "notifications/clear-read/",
+        NotificationClearReadView.as_view(),
+        name="api-notifications-clear-read",
+    ),
+    path(
         "notifications/unread-count/",
         NotificationUnreadCountView.as_view(),
         name="api-notifications-unread-count",
@@ -84,6 +95,11 @@ v1_urlpatterns = [
         "notifications/<int:pk>/read/",
         NotificationReadView.as_view(),
         name="api-notifications-read",
+    ),
+    path(
+        "notifications/<int:pk>/",
+        NotificationDeleteView.as_view(),
+        name="api-notifications-delete",
     ),
     path(
         "reports/summary/",
@@ -121,9 +137,29 @@ v1_urlpatterns = [
         name="service-request-attachments",
     ),
     path(
+        "requests/<int:id>/attachments/<int:att_id>/",
+        ServiceRequestAttachmentDetailView.as_view(),
+        name="service-request-attachment-detail",
+    ),
+    path(
         "requests/<int:id>/worklogs/",
         ServiceRequestWorkLogListCreateView.as_view(),
         name="service-request-worklogs",
+    ),
+    path(
+        "requests/<int:id>/worklogs/<int:log_id>/",
+        ServiceRequestWorkLogDetailView.as_view(),
+        name="service-request-worklog-detail",
+    ),
+    path(
+        "requests/<int:id>/comments/",
+        ServiceRequestCommentListCreateView.as_view(),
+        name="service-request-comments",
+    ),
+    path(
+        "requests/<int:id>/comments/<int:comment_id>/",
+        ServiceRequestCommentDetailView.as_view(),
+        name="service-request-comment-detail",
     ),
     path("", include(router.urls)),
     re_path(r"^.*$", APINotFoundView.as_view(), name="api-v1-not-found"),

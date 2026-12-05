@@ -125,7 +125,10 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
     def test_full_happy_path_closed_by_requester_acknowledgment(self):
         req = self.create_submitted_request()
         self.assertEqual(req.status, ServiceRequest.Status.SUBMITTED)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 0)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 1)
+        initial_history = StatusHistory.objects.get(request=req)
+        self.assertEqual(initial_history.from_status, "")
+        self.assertEqual(initial_history.to_status, ServiceRequest.Status.SUBMITTED)
         # New request notifies all active admins (admin + admin2)
         self.assertEqual(
             set(Notification.objects.filter(request=req).values_list("user_id", flat=True)),
@@ -140,7 +143,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
         )
         self.assertEqual(req.status, ServiceRequest.Status.UNDER_REVIEW)
         self.assertEqual(req.review_note, "Checking scope.")
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 1)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 2)
 
         req = transition_request(
             req,
@@ -155,7 +158,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
         self.assertEqual(req.assigned_by, self.admin)
         self.assertEqual(req.priority, ServiceRequest.Priority.HIGH)
         self.assertIsNotNone(req.assigned_at)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 2)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 3)
 
         req = transition_request(
             req,
@@ -165,7 +168,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
         )
         self.assertEqual(req.status, ServiceRequest.Status.IN_PROGRESS)
         self.assertIsNotNone(req.started_at)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 3)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 4)
 
         self.add_after_photo(req, uploader=self.tech1)
         req = transition_request(
@@ -180,7 +183,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
             "Replaced damaged receptacle and tested voltage.",
         )
         self.assertIsNotNone(req.completed_at)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 4)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 5)
 
         completed_notif = (
             Notification.objects.filter(request=req, user=self.requester1)
@@ -199,7 +202,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
         self.assertEqual(req.status, ServiceRequest.Status.CLOSED)
         self.assertIsNotNone(req.closed_at)
         self.assertIsNotNone(req.acknowledged_at)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 5)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 6)
 
         transitions = list(
             StatusHistory.objects.filter(request=req).values_list("from_status", "to_status")
@@ -207,6 +210,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
         self.assertEqual(
             transitions,
             [
+                ("", "submitted"),
                 ("submitted", "under_review"),
                 ("under_review", "assigned"),
                 ("assigned", "in_progress"),
@@ -388,7 +392,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
                 completion_notes="   ",
             )
 
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 3)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 4)
 
     def test_set_priority_audits_in_status_history_and_notifies_assigned_technician(self):
         req = self.create_submitted_request(priority=ServiceRequest.Priority.LOW)
@@ -449,7 +453,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
     def test_status_history_is_strictly_append_only(self):
         req = self.create_submitted_request()
         transition_request(req, ServiceRequest.Status.UNDER_REVIEW, self.admin)
-        entry = StatusHistory.objects.get(request=req)
+        entry = StatusHistory.objects.filter(request=req).last()
 
         entry.note = "Tampered"
         with self.assertRaises(PermissionError):
@@ -469,10 +473,12 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
 
         # submitted
         self.assertEqual(
-            available_actions(req, self.admin), ["review", "set_priority"]
+            available_actions(req, self.admin),
+            ["review", "reject", "set_priority"],
         )
         self.assertEqual(
-            available_actions(req, self.requester1), ["edit", "add_photo"]
+            available_actions(req, self.requester1),
+            ["edit", "add_photo", "cancel"],
         )
         self.assertEqual(available_actions(req, self.requester2), [])
         self.assertEqual(available_actions(req, self.tech1), [])
@@ -480,23 +486,28 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
         # under_review
         req = transition_request(req, ServiceRequest.Status.UNDER_REVIEW, self.admin)
         self.assertEqual(
-            available_actions(req, self.admin), ["assign", "set_priority"]
+            available_actions(req, self.admin),
+            ["assign", "reject", "set_priority"],
         )
-        self.assertEqual(available_actions(req, self.requester1), [])
+        self.assertEqual(available_actions(req, self.requester1), ["cancel"])
         self.assertEqual(available_actions(req, self.tech1), [])
 
         # assigned
         req = transition_request(
             req, ServiceRequest.Status.ASSIGNED, self.admin, technician=self.tech1
         )
-        self.assertEqual(available_actions(req, self.admin), ["set_priority"])
+        self.assertEqual(
+            available_actions(req, self.admin), ["reassign", "set_priority"]
+        )
         self.assertEqual(available_actions(req, self.tech1), ["start"])
         self.assertEqual(available_actions(req, self.tech2), [])
         self.assertEqual(available_actions(req, self.requester1), [])
 
         # in_progress
         req = transition_request(req, ServiceRequest.Status.IN_PROGRESS, self.tech1)
-        self.assertEqual(available_actions(req, self.admin), ["set_priority"])
+        self.assertEqual(
+            available_actions(req, self.admin), ["reassign", "set_priority"]
+        )
         self.assertEqual(
             available_actions(req, self.tech1),
             ["complete", "add_note", "add_photo"],
@@ -513,7 +524,9 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
             completion_notes="Done",
         )
         self.assertEqual(available_actions(req, self.admin), ["close"])
-        self.assertEqual(available_actions(req, self.requester1), ["acknowledge"])
+        self.assertEqual(
+            available_actions(req, self.requester1), ["acknowledge", "reopen"]
+        )
         self.assertEqual(available_actions(req, self.requester2), [])
         self.assertEqual(available_actions(req, self.tech1), [])
 
@@ -532,7 +545,7 @@ class WorkflowTransitionTests(WorkflowSetupMixin, TestCase):
 
         req = transition_request(req, ServiceRequest.Status.UNDER_REVIEW, self.admin)
         self.assertNotIn("edit", available_actions(req, self.requester1))
-        self.assertEqual(available_actions(req, self.requester1), [])
+        self.assertEqual(available_actions(req, self.requester1), ["cancel"])
 
     @override_settings(DEMO_PASSWORD="ValidPassword123!", DEBUG=True)
     def test_seed_demo_creates_25_requests_is_idempotent_and_resets(self):
@@ -705,4 +718,4 @@ class ConcurrencyWorkflowTests(WorkflowSetupMixin, TransactionTestCase):
         self.assertEqual(outcomes, ["invalid_transition", "ok"])
         req.refresh_from_db()
         self.assertEqual(req.status, ServiceRequest.Status.UNDER_REVIEW)
-        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 1)
+        self.assertEqual(StatusHistory.objects.filter(request=req).count(), 2)

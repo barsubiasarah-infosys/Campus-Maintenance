@@ -81,6 +81,7 @@
           <th scope="col" class="px-5 py-3 text-right">Completed this month</th>
           <th scope="col" class="px-5 py-3 text-right">Completed in period</th>
           <th scope="col" class="px-5 py-3 text-right">Avg turnaround</th>
+          <th scope="col" class="px-5 py-3 text-right">Avg rating</th>
           <th scope="col" class="px-5 py-3 text-right">Requests</th>
         </tr>
       </thead>
@@ -107,6 +108,13 @@
               —
             {% else %}
               {{ row.average_turnaround_hours }} h
+            {% endif %}
+          </td>
+          <td class="px-5 py-3.5 text-right text-muted tabular-nums whitespace-nowrap">
+            {% if row.avg_rating is None %}
+              —
+            {% else %}
+              {{ row.avg_rating }} / 5 ({{ row.rated_count }})
             {% endif %}
           </td>
           <td class="px-5 py-3.5 text-right whitespace-nowrap">

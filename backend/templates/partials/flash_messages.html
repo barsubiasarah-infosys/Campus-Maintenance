@@ -17,7 +17,7 @@
         {% else %}
           <i data-lucide="info" class="h-4 w-4 text-accent shrink-0 mt-0.5" aria-hidden="true"></i>
         {% endif %}
-        <p class="font-medium break-words">{{ message }}</p>
+        <p class="font-medium break-words">{% if 'safe_html' in message.tags %}{{ message|safe }}{% else %}{{ message }}{% endif %}</p>
       </div>
       <button
         type="button"

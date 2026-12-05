@@ -23,14 +23,21 @@ class StatusTimelineItem {
   final String note;
   final DateTime? timestamp;
 
-  /// Server records priority changes with matching non-empty statuses.
-  bool get isPriorityChange => fromStatus.isNotEmpty && fromStatus == toStatus;
+  /// Server records in-place updates (priority change, technician reassignment,
+  /// or detail edits) with matching non-empty statuses.
+  bool get isSameStatusUpdate =>
+      fromStatus.trim().isNotEmpty && fromStatus.trim() == toStatus.trim();
 
-  /// Human-readable transition label; returns `"Priority changed"` when
-  /// [fromStatus] equals [toStatus].
+  /// Returns `true` when this entry represents a priority update.
+  bool get isPriorityChange =>
+      isSameStatusUpdate && transitionLabel == 'Priority changed';
+
+  /// Human-readable transition label derived from [fromStatus], [toStatus],
+  /// and [note].
   String get transitionLabel => StatusTimeline.labelForTransition(
     fromStatus: fromStatus,
     toStatus: toStatus,
+    note: note,
   );
 }
 
@@ -61,16 +68,26 @@ class StatusTimeline extends StatelessWidget {
 
   /// Resolves the human-readable timeline label for a status-history row.
   ///
-  /// When [fromStatus] and [toStatus] are equal and non-empty, returns
-  /// `"Priority changed"`.
+  /// When [fromStatus] and [toStatus] are equal and non-empty, inspects [note]
+  /// to distinguish `"Priority changed"`, `"Technician reassigned"`, and
+  /// `"Details updated"`.
   static String labelForTransition({
     required String fromStatus,
     required String toStatus,
+    String note = '',
   }) {
     final from = fromStatus.trim();
     final to = toStatus.trim();
     if (from.isNotEmpty && from == to) {
-      return 'Priority changed';
+      final lowerNote = note.trim().toLowerCase();
+      if (lowerNote.startsWith('priority') ||
+          lowerNote.contains('priority changed')) {
+        return 'Priority changed';
+      }
+      if (lowerNote.startsWith('reassigned')) {
+        return 'Technician reassigned';
+      }
+      return 'Details updated';
     }
     if (from.isEmpty && to.isNotEmpty) {
       return StatusChip.labelFor(to);
@@ -119,7 +136,7 @@ class _TimelineRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
-    final dotColor = item.isPriorityChange ? tokens.warning : tokens.accent;
+    final dotColor = item.isSameStatusUpdate ? tokens.warning : tokens.accent;
     final actor = item.actorName.trim().isEmpty
         ? 'System'
         : item.actorName.trim();

@@ -104,10 +104,16 @@ class _TrackingTechnicianRepository implements RequestsRepository {
       <({int id, String? note})>[];
   final List<({int id, String notes})> workLogCalls =
       <({int id, String notes})>[];
+  final List<({int requestId, int logId, String notes})> updateWorkLogCalls =
+      <({int requestId, int logId, String notes})>[];
+  final List<({int requestId, int logId})> deleteWorkLogCalls =
+      <({int requestId, int logId})>[];
   final List<({int id, String completionNotes})> completeCalls =
       <({int id, String completionNotes})>[];
   final List<({int requestId, String photoName, String kind})> uploadCalls =
       <({int requestId, String photoName, String kind})>[];
+  final List<({int requestId, int attachmentId})> deleteAttachmentCalls =
+      <({int requestId, int attachmentId})>[];
 
   @override
   Future<RequestDetail> get(int id) async {
@@ -135,6 +141,7 @@ class _TrackingTechnicianRepository implements RequestsRepository {
     final entry = WorkLogItem(
       id: 900 + workLogCalls.length,
       request: id,
+      technician: currentDetail.technician,
       notes: notes,
       createdAt: DateTime.utc(2026, 11, 29, 11, 0),
     );
@@ -146,10 +153,53 @@ class _TrackingTechnicianRepository implements RequestsRepository {
   }
 
   @override
+  Future<WorkLogItem> updateWorkLog({
+    required int requestId,
+    required int logId,
+    required String notes,
+  }) async {
+    updateWorkLogCalls.add((
+      requestId: requestId,
+      logId: logId,
+      notes: notes,
+    ));
+    late WorkLogItem updatedLog;
+    final nextLogs = <WorkLogItem>[
+      for (final log in currentDetail.workLogs)
+        if (log.id == logId)
+          (updatedLog = WorkLogItem(
+            id: log.id,
+            request: log.request,
+            technician: log.technician,
+            notes: notes,
+            createdAt: log.createdAt,
+          ))
+        else
+          log,
+    ];
+    currentDetail = _copyDetail(currentDetail, workLogs: nextLogs);
+    return updatedLog;
+  }
+
+  @override
+  Future<void> deleteWorkLog({
+    required int requestId,
+    required int logId,
+  }) async {
+    deleteWorkLogCalls.add((requestId: requestId, logId: logId));
+    currentDetail = _copyDetail(
+      currentDetail,
+      workLogs: <WorkLogItem>[
+        for (final log in currentDetail.workLogs)
+          if (log.id != logId) log,
+      ],
+    );
+  }
+
+  @override
   Future<RequestDetail> completeWork({
     required int id,
     required String completionNotes,
-    String? note,
   }) async {
     completeCalls.add((id: id, completionNotes: completionNotes));
     if (onCompleteWork != null) {
@@ -203,8 +253,33 @@ class _TrackingTechnicianRepository implements RequestsRepository {
   }
 
   @override
+  Future<void> deleteAttachment({
+    required int requestId,
+    required int attachmentId,
+  }) async {
+    deleteAttachmentCalls.add((
+      requestId: requestId,
+      attachmentId: attachmentId,
+    ));
+    currentDetail = _copyDetail(
+      currentDetail,
+      attachments: <RequestAttachment>[
+        for (final item in currentDetail.attachments)
+          if (item.id != attachmentId) item,
+      ],
+    );
+  }
+
+  @override
   Future<PagedResponse<RequestSummary>> list({
     String? status,
+    List<RequestStatus>? statuses,
+    String? search,
+    String? priority,
+    int? categoryId,
+    int? buildingId,
+    bool overdueOnly = false,
+    String? ordering,
     int? page,
   }) async {
     return PagedResponse<RequestSummary>(
@@ -236,8 +311,39 @@ class _TrackingTechnicianRepository implements RequestsRepository {
   }) => throw UnimplementedError();
 
   @override
-  Future<RequestDetail> acknowledge({required int id, String? note}) =>
+  Future<RequestDetail> acknowledge({
+    required int id,
+    String? note,
+    int? rating,
+    String? ratingFeedback,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<RequestDetail> cancelRequest(int id, {required String reason}) =>
       throw UnimplementedError();
+
+  @override
+  Future<RequestDetail> reopenRequest(int id, {required String reason}) =>
+      throw UnimplementedError();
+
+  @override
+  Future<RequestComment> createComment({
+    required int requestId,
+    required String body,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<RequestComment> updateComment({
+    required int requestId,
+    required int commentId,
+    required String body,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteComment({
+    required int requestId,
+    required int commentId,
+  }) => throw UnimplementedError();
 }
 
 RequestDetail _baseTechnicianDetail({
@@ -818,6 +924,307 @@ void main() {
           );
         },
       );
+
+      testScreenAtRequiredViewports(
+        'Technician RequestDetailScreen with worklog edit/delete, attachment delete, and edit dialog renders without overflow',
+        buildApp: () {
+          final repo = _TrackingTechnicianRepository(
+            currentDetail: _baseTechnicianDetail(
+              status: 'in_progress',
+              availableActions: const <String>[
+                'complete',
+                'add_note',
+                'add_photo',
+              ],
+              attachments: const <RequestAttachment>[
+                RequestAttachment(
+                  id: 701,
+                  request: 64,
+                  kind: AttachmentKind.before,
+                  fileUrl: 'http://localhost:8000/media/before_701.jpg',
+                ),
+              ],
+              workLogs: const <WorkLogItem>[
+                WorkLogItem(
+                  id: 801,
+                  request: 64,
+                  technician: RequestUserBrief(
+                    id: 2,
+                    email: 'tech1@campusfix.test',
+                    firstName: 'Marco',
+                    lastName: 'Santos',
+                    fullName: 'Marco Santos',
+                    role: UserRole.technician,
+                    rawRole: 'technician',
+                  ),
+                  notes: 'Checked sub-panel voltage and replaced worn connector.',
+                ),
+              ],
+            ),
+          );
+          return _wrapTechnicianApp(
+            repository: repo,
+            child: const RequestDetailScreen(requestId: 64),
+          );
+        },
+        verify: (tester, _) async {
+          await tester.scrollUntilVisible(
+            find.byKey(const Key('work_log_edit_801')),
+            240,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('work_log_edit_801')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('edit_work_note_dialog')), findsOneWidget);
+        },
+      );
     },
   );
+
+  group('Phase 2 Technician CRUD parity: Attachment Delete & WorkLog Edit/Delete', () {
+    testWidgets(
+      'shows delete ONLY on before/after attachments while in_progress for assigned technician, and deletes via viewer or thumbnail',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        final repo = _TrackingTechnicianRepository(
+          currentDetail: _baseTechnicianDetail(
+            status: 'in_progress',
+            availableActions: const <String>['complete', 'add_photo'],
+            attachments: const <RequestAttachment>[
+              RequestAttachment(
+                id: 711,
+                request: 64,
+                kind: AttachmentKind.evidence,
+                fileUrl: 'http://localhost:8000/media/ev_711.jpg',
+              ),
+              RequestAttachment(
+                id: 712,
+                request: 64,
+                kind: AttachmentKind.before,
+                fileUrl: 'http://localhost:8000/media/bf_712.jpg',
+              ),
+              RequestAttachment(
+                id: 713,
+                request: 64,
+                kind: AttachmentKind.after,
+                fileUrl: 'http://localhost:8000/media/af_713.jpg',
+              ),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrapTechnicianApp(
+            repository: repo,
+            child: const RequestDetailScreen(requestId: 64),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('photo_gallery_section_after')),
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        // Technician NEVER sees delete on evidence (#711), ONLY on before (#712) and after (#713)!
+        expect(find.byKey(const Key('gallery_delete_711')), findsNothing);
+        expect(find.byKey(const Key('gallery_delete_712')), findsOneWidget);
+        expect(find.byKey(const Key('gallery_delete_713')), findsOneWidget);
+
+        // Delete #712 from full-screen viewer!
+        await tester.ensureVisible(
+          find.byKey(const Key('gallery_thumbnail_712')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('gallery_thumbnail_712')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('photo_viewer_delete_button')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('photo_viewer_delete_button')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('delete_attachment_dialog')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('delete_attachment_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          repo.deleteAttachmentCalls,
+          <({int requestId, int attachmentId})>[
+            (requestId: 64, attachmentId: 712),
+          ],
+        );
+        expect(find.byKey(const Key('photo_fullscreen_viewer')), findsNothing);
+        expect(find.byKey(const Key('gallery_thumbnail_712')), findsNothing);
+
+        // Once status becomes completed, delete buttons disappear even on after photos!
+        repo.currentDetail = _copyDetail(
+          repo.currentDetail,
+          status: 'completed',
+          availableActions: const <String>[],
+        );
+        final detailScrollable = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        detailScrollable.position.jumpTo(0);
+        await tester.pumpAndSettle();
+        final refreshFuture = tester
+            .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+            .show();
+        await tester.pumpAndSettle();
+        await refreshFuture;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('photo_gallery_section_after')),
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('gallery_thumbnail_713')), findsOneWidget);
+        expect(find.byKey(const Key('gallery_delete_713')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'shows WorkLog Edit & Delete ONLY for authoring assigned technician while in_progress, edits prefilled notes, and deletes with confirmation',
+      (tester) async {
+        configureOfflineTestEnvironment();
+        const ownTech = RequestUserBrief(
+          id: 2,
+          email: 'tech1@campusfix.test',
+          firstName: 'Marco',
+          lastName: 'Santos',
+          fullName: 'Marco Santos',
+          role: UserRole.technician,
+          rawRole: 'technician',
+        );
+        const otherTech = RequestUserBrief(
+          id: 99,
+          email: 'tech2@campusfix.test',
+          firstName: 'Paolo',
+          lastName: 'Reyes',
+          fullName: 'Paolo Reyes',
+          role: UserRole.technician,
+          rawRole: 'technician',
+        );
+
+        final repo = _TrackingTechnicianRepository(
+          currentDetail: _baseTechnicianDetail(
+            status: 'in_progress',
+            availableActions: const <String>['complete', 'add_note'],
+            workLogs: const <WorkLogItem>[
+              WorkLogItem(
+                id: 811,
+                request: 64,
+                technician: ownTech,
+                notes: 'Initial voltage check: 228V nominal.',
+              ),
+              WorkLogItem(
+                id: 812,
+                request: 64,
+                technician: otherTech,
+                notes: 'Prior technician handoff note.',
+              ),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrapTechnicianApp(
+            repository: repo,
+            child: const RequestDetailScreen(requestId: 64),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Prior technician handoff note.'),
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        // Own log (#811) shows Edit & Delete; another technician's log (#812) does NOT!
+        expect(find.byKey(const Key('work_log_edit_811')), findsOneWidget);
+        expect(find.byKey(const Key('work_log_delete_811')), findsOneWidget);
+        expect(find.byKey(const Key('work_log_edit_812')), findsNothing);
+        expect(find.byKey(const Key('work_log_delete_812')), findsNothing);
+
+        // 1. Edit own work log (#811)
+        await tester.ensureVisible(find.byKey(const Key('work_log_edit_811')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('work_log_edit_811')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('edit_work_note_dialog')), findsOneWidget);
+        final editField = find.byKey(const Key('edit_work_note_field'));
+        expect(
+          tester.widget<TextField>(editField).controller!.text,
+          'Initial voltage check: 228V nominal.',
+        );
+
+        // Blank notes rejected locally
+        await tester.enterText(editField, '   ');
+        await tester.tap(find.byKey(const Key('edit_work_note_save_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Enter your work notes before saving.'),
+          findsOneWidget,
+        );
+        expect(repo.updateWorkLogCalls, isEmpty);
+
+        // Valid updated notes -> PATCH worklogs/811/ and refreshes detail!
+        await tester.enterText(
+          editField,
+          '  Updated voltage check: 230V stable under load.  ',
+        );
+        await tester.tap(find.byKey(const Key('edit_work_note_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(repo.updateWorkLogCalls, hasLength(1));
+        expect(
+          repo.updateWorkLogCalls.single.notes,
+          'Updated voltage check: 230V stable under load.',
+        );
+        expect(
+          find.text('Updated voltage check: 230V stable under load.'),
+          findsOneWidget,
+        );
+
+        // 2. Delete own work log (#811) with confirmation dialog -> DELETE worklogs/811/
+        await tester.ensureVisible(
+          find.byKey(const Key('work_log_delete_811')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('work_log_delete_811')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('delete_work_note_dialog')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('delete_work_note_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(repo.deleteWorkLogCalls, <({int requestId, int logId})>[
+          (requestId: 64, logId: 811),
+        ]);
+        expect(
+          find.text('Updated voltage check: 230V stable under load.'),
+          findsNothing,
+        );
+      },
+    );
+  });
 }

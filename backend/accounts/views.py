@@ -224,6 +224,7 @@ class ChangePasswordView(APIView):
             request.user,
             old_password=serializer.validated_data["old_password"],
             new_password=serializer.validated_data["new_password"],
+            confirm_password=serializer.validated_data["confirm_password"],
         )
         return Response(
             {

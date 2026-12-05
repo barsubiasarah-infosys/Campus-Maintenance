@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_tokens.dart';
 import 'priority_dot.dart';
+import 'sla_pill.dart';
 import 'status_chip.dart';
 
 /// Summary card for a maintenance service request built from plain values.
@@ -15,6 +16,8 @@ class RequestCard extends StatelessWidget {
     required this.status,
     required this.priority,
     required this.createdAt,
+    this.categoryName,
+    this.slaState,
     this.requesterName,
     this.createdAgoText,
     this.onTap,
@@ -29,6 +32,8 @@ class RequestCard extends StatelessWidget {
   final String status;
   final String priority;
   final DateTime createdAt;
+  final String? categoryName;
+  final String? slaState;
   final String? requesterName;
   final String? createdAgoText;
   final VoidCallback? onTap;
@@ -64,6 +69,8 @@ class RequestCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final formattedDate = formatManilaDate(createdAt);
     final trimmedRequester = requesterName?.trim() ?? '';
+    final trimmedCategory = categoryName?.trim() ?? '';
+    final hasSla = SlaPill.labelFor(slaState) != null;
     final trimmedAgo = createdAgoText?.trim() ?? '';
     final timestampLabel = trimmedAgo.isNotEmpty ? trimmedAgo : formattedDate;
     final statusLabel = StatusChip.labelFor(status);
@@ -164,6 +171,42 @@ class RequestCard extends StatelessWidget {
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                    ],
+                    if (trimmedCategory.isNotEmpty || hasSla) ...<Widget>[
+                      const SizedBox(height: AppSpacing.s8),
+                      Wrap(
+                        spacing: AppSpacing.s8,
+                        runSpacing: AppSpacing.s4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          if (trimmedCategory.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.s8,
+                                vertical: AppSpacing.s4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.background,
+                                borderRadius: BorderRadius.circular(
+                                  AppRadii.chip,
+                                ),
+                                border: Border.all(
+                                  color: tokens.border,
+                                  width: AppSpacing.hairline,
+                                ),
+                              ),
+                              child: Text(
+                                trimmedCategory,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: tokens.muted,
+                                ),
+                              ),
+                            ),
+                          if (hasSla) SlaPill(slaState: slaState),
                         ],
                       ),
                     ],

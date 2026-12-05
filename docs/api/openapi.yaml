@@ -240,6 +240,23 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedNotificationList'
           description: ''
+  /api/v1/notifications/{id}/:
+    delete:
+      operationId: api_v1_notifications_destroy
+      summary: Delete a single notification owned by the current user
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Notifications
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: Notification deleted.
   /api/v1/notifications/{id}/read/:
     post:
       operationId: api_v1_notifications_read_create
@@ -260,6 +277,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Notification'
+          description: ''
+  /api/v1/notifications/clear-read/:
+    delete:
+      operationId: api_v1_notifications_clear_read_destroy
+      summary: Delete all read notifications for the current user
+      tags:
+      - Notifications
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearReadResponse'
           description: ''
   /api/v1/notifications/read-all/:
     post:
@@ -456,6 +488,10 @@ paths:
         description: Which field to use when ordering the results.
         schema:
           type: string
+      - in: query
+        name: overdue
+        schema:
+          type: boolean
       - name: page
         required: false
         in: query
@@ -486,20 +522,6 @@ paths:
         name: status
         schema:
           type: string
-          enum:
-          - assigned
-          - closed
-          - completed
-          - in_progress
-          - submitted
-          - under_review
-        description: |-
-          * `submitted` - Submitted
-          * `under_review` - Under Review
-          * `assigned` - Assigned
-          * `in_progress` - In Progress
-          * `completed` - Completed
-          * `closed` - Closed
       - in: query
         name: technician
         schema:
@@ -633,6 +655,152 @@ paths:
           description: ''
         '400':
           description: Invalid file or limit exceeded (`file_invalid`).
+  /api/v1/requests/{id}/attachments/{att_id}/:
+    delete:
+      operationId: api_v1_requests_attachments_destroy
+      summary: Delete a photo attachment from a request
+      parameters:
+      - in: path
+        name: att_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: Attachment deleted.
+  /api/v1/requests/{id}/comments/:
+    get:
+      operationId: api_v1_requests_comments_list
+      summary: List discussion comments for a service request
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRequestCommentList'
+          description: ''
+    post:
+      operationId: api_v1_requests_comments_create
+      summary: Add a discussion comment to a service request
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestCommentWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RequestCommentWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RequestCommentWriteRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestComment'
+          description: ''
+  /api/v1/requests/{id}/comments/{comment_id}/:
+    patch:
+      operationId: api_v1_requests_comments_partial_update
+      summary: Edit a discussion comment (author only on non-terminal request)
+      parameters:
+      - in: path
+        name: comment_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedRequestCommentWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedRequestCommentWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedRequestCommentWriteRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestComment'
+          description: ''
+    delete:
+      operationId: api_v1_requests_comments_destroy
+      summary: Delete a discussion comment (author on non-terminal or admin on non-closed
+        request)
+      parameters:
+      - in: path
+        name: comment_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: Comment deleted.
   /api/v1/requests/{id}/history/:
     get:
       operationId: api_v1_requests_history_list
@@ -679,9 +847,11 @@ paths:
           type: string
           enum:
           - assigned
+          - cancelled
           - closed
           - completed
           - in_progress
+          - rejected
           - submitted
           - under_review
         description: |-
@@ -691,6 +861,8 @@ paths:
           * `in_progress` - In Progress
           * `completed` - Completed
           * `closed` - Closed
+          * `cancelled` - Cancelled
+          * `rejected` - Rejected
       tags:
       - Requests
       security:
@@ -785,6 +957,64 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkLog'
           description: ''
+  /api/v1/requests/{id}/worklogs/{log_id}/:
+    patch:
+      operationId: api_v1_requests_worklogs_partial_update
+      summary: Edit a work log entry on a request
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: log_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedWorkLogUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedWorkLogUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedWorkLogUpdateRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkLog'
+          description: ''
+    delete:
+      operationId: api_v1_requests_worklogs_destroy
+      summary: Delete a work log entry from a request
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: log_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Requests
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: Work log deleted.
   /api/v1/requests/{id}/:
     get:
       operationId: api_v1_requests_retrieve
@@ -855,17 +1085,19 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/OptionalNoteRequest'
+              $ref: '#/components/schemas/AcknowledgeActionRequest'
             examples:
               AcknowledgeResolution:
                 value:
                   note: Confirmed repaired and working properly.
+                  rating: 5
+                  rating_feedback: Fast and clean repair.
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/OptionalNoteRequest'
+              $ref: '#/components/schemas/AcknowledgeActionRequest'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/OptionalNoteRequest'
+              $ref: '#/components/schemas/AcknowledgeActionRequest'
       security:
       - tokenAuth: []
       responses:
@@ -905,6 +1137,40 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/AssignActionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/cancel/:
+    post:
+      operationId: api_v1_requests_cancel_create
+      summary: Cancel a submitted or under_review request (owning requester only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
         required: true
       security:
       - tokenAuth: []
@@ -982,6 +1248,109 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/CompleteActionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/reassign/:
+    post:
+      operationId: api_v1_requests_reassign_create
+      summary: Reassign an assigned or in_progress request to another technician (admin
+        only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReassignActionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReassignActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReassignActionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/reject/:
+    post:
+      operationId: api_v1_requests_reject_create
+      summary: Reject a submitted or under_review request (admin only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestDetail'
+          description: ''
+  /api/v1/requests/{id}/reopen/:
+    post:
+      operationId: api_v1_requests_reopen_create
+      summary: Dispute and reopen a completed request (owning requester only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this service request.
+        required: true
+      tags:
+      - Requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReasonActionRequest'
         required: true
       security:
       - tokenAuth: []
@@ -1169,6 +1538,21 @@ paths:
           description: Database unavailable.
 components:
   schemas:
+    AcknowledgeActionRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          default: ''
+        rating:
+          type: integer
+          maximum: 5
+          minimum: 1
+          nullable: true
+        rating_feedback:
+          type: string
+          default: ''
+          maxLength: 500
     AssignActionRequest:
       type: object
       properties:
@@ -1301,9 +1685,38 @@ components:
           type: string
           writeOnly: true
           minLength: 1
+        confirm_password:
+          type: string
+          writeOnly: true
+          minLength: 1
       required:
+      - confirm_password
       - new_password
       - old_password
+    ClearReadResponse:
+      type: object
+      properties:
+        deleted:
+          type: integer
+      required:
+      - deleted
+    CommentAuthor:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+      required:
+      - full_name
+      - id
+      - role
     CompleteActionRequest:
       type: object
       properties:
@@ -1448,6 +1861,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RequestAttachment'
+    PaginatedRequestCommentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestComment'
     PaginatedServiceRequestListList:
       type: object
       required:
@@ -1517,6 +1953,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkLog'
+    PatchedRequestCommentWriteRequest:
+      type: object
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
     PatchedServiceRequestUpdateRequest:
       type: object
       properties:
@@ -1553,6 +1996,31 @@ components:
         department:
           type: string
           maxLength: 120
+    PatchedWorkLogUpdateRequest:
+      type: object
+      properties:
+        notes:
+          type: string
+          minLength: 1
+    ReasonActionRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+      required:
+      - reason
+    ReassignActionRequest:
+      type: object
+      properties:
+        technician_id:
+          type: integer
+        reason:
+          type: string
+          minLength: 1
+      required:
+      - reason
+      - technician_id
     RegisterRequest:
       type: object
       properties:
@@ -1625,6 +2093,58 @@ components:
       required:
       - file
       - kind
+    RequestComment:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        request:
+          type: integer
+          readOnly: true
+        author:
+          allOf:
+          - $ref: '#/components/schemas/CommentAuthor'
+          readOnly: true
+        body:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        is_edited:
+          type: boolean
+          readOnly: true
+        can_edit:
+          type: boolean
+          readOnly: true
+        can_delete:
+          type: boolean
+          readOnly: true
+      required:
+      - author
+      - body
+      - can_delete
+      - can_edit
+      - created_at
+      - id
+      - is_edited
+      - request
+      - updated_at
+    RequestCommentWriteRequest:
+      type: object
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - body
     ReviewActionRequest:
       type: object
       properties:
@@ -1669,6 +2189,36 @@ components:
       - floor
       - id
       - name
+    SLAByPriorityItem:
+      type: object
+      properties:
+        priority:
+          type: string
+        label:
+          type: string
+        target_hours:
+          type: integer
+        evaluated:
+          type: integer
+        met:
+          type: integer
+        breached:
+          type: integer
+        overdue_open:
+          type: integer
+        compliance_pct:
+          type: number
+          format: double
+          nullable: true
+      required:
+      - breached
+      - compliance_pct
+      - evaluated
+      - label
+      - met
+      - overdue_open
+      - priority
+      - target_hours
     ServiceRequestCreateRequest:
       type: object
       properties:
@@ -1773,6 +2323,38 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        cancelled_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        rejected_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        resolution_reason:
+          type: string
+          readOnly: true
+        sla_due_at:
+          type: string
+          format: date-time
+          readOnly: true
+        sla_state:
+          type: string
+          readOnly: true
+        rating:
+          type: integer
+          readOnly: true
+          nullable: true
+        rating_feedback:
+          type: string
+          readOnly: true
+        rated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -1796,6 +2378,11 @@ components:
           items:
             $ref: '#/components/schemas/StatusHistory'
           readOnly: true
+        comments:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestComment'
+          readOnly: true
         available_actions:
           type: array
           items:
@@ -1808,18 +2395,27 @@ components:
       - attachments
       - available_actions
       - building
+      - cancelled_at
       - category
       - closed_at
+      - comments
       - completed_at
       - completion_notes
       - created_at
       - description
       - id
       - priority
+      - rated_at
+      - rating
+      - rating_feedback
       - reference_no
+      - rejected_at
       - requester
+      - resolution_reason
       - review_note
       - room
+      - sla_due_at
+      - sla_state
       - started_at
       - status
       - status_history
@@ -1867,6 +2463,17 @@ components:
           allOf:
           - $ref: '#/components/schemas/UserBrief'
           readOnly: true
+        sla_due_at:
+          type: string
+          format: date-time
+          readOnly: true
+        sla_state:
+          type: string
+          readOnly: true
+        rating:
+          type: integer
+          readOnly: true
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -1881,9 +2488,12 @@ components:
       - created_at
       - id
       - priority
+      - rating
       - reference_no
       - requester
       - room
+      - sla_due_at
+      - sla_state
       - status
       - technician
       - title
@@ -1908,6 +2518,8 @@ components:
       - in_progress
       - completed
       - closed
+      - cancelled
+      - rejected
       type: string
       description: |-
         * `submitted` - Submitted
@@ -1916,6 +2528,8 @@ components:
         * `in_progress` - In Progress
         * `completed` - Completed
         * `closed` - Closed
+        * `cancelled` - Cancelled
+        * `rejected` - Rejected
     SetPriorityActionRequest:
       type: object
       properties:
@@ -1971,6 +2585,8 @@ components:
           type: integer
         unresolved_count:
           type: integer
+        overdue_open_count:
+          type: integer
         oldest_unresolved:
           type: array
           items:
@@ -1978,6 +2594,7 @@ components:
       required:
       - in_progress_count
       - oldest_unresolved
+      - overdue_open_count
       - pending_count
       - unresolved_count
     SummaryRangeBlock:
@@ -1991,15 +2608,39 @@ components:
           type: integer
         completed_count:
           type: integer
+        sla_evaluated_count:
+          type: integer
+        sla_met_count:
+          type: integer
+        sla_compliance_pct:
+          type: number
+          format: double
+          nullable: true
+        sla_by_priority:
+          type: array
+          items:
+            $ref: '#/components/schemas/SLAByPriorityItem'
+        avg_rating:
+          type: number
+          format: double
+          nullable: true
+        rated_count:
+          type: integer
         by_status:
           type: object
           additionalProperties:
             type: integer
       required:
+      - avg_rating
       - by_status
       - completed_count
       - completed_in_range
       - created_in_range
+      - rated_count
+      - sla_by_priority
+      - sla_compliance_pct
+      - sla_evaluated_count
+      - sla_met_count
       - unresolved_count
     SummaryReport:
       type: object
@@ -2224,7 +2865,16 @@ components:
         completed_in_range:
           type: integer
           readOnly: true
+        rated_count:
+          type: integer
+          readOnly: true
+        avg_rating:
+          type: number
+          format: double
+          nullable: true
+          readOnly: true
       required:
+      - avg_rating
       - completed_in_range
       - completed_this_month
       - department
@@ -2234,6 +2884,7 @@ components:
       - last_name
       - open_jobs
       - phone
+      - rated_count
   securitySchemes:
     tokenAuth:
       type: apiKey

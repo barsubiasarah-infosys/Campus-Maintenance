@@ -1,4 +1,4 @@
-{# Inputs: attachments (iterable of RequestAttachment objects with file.url, kind, get_kind_display, uploaded_by, created_at), gallery_id (optional str, default "photo-gallery"), empty_message (optional str). #}
+{# Inputs: attachments (iterable of RequestAttachment objects), gallery_id (optional str, default "photo-gallery"), empty_message (optional str), request_pk (optional int), can_delete (optional bool), lock_delete (optional bool). #}
 {% if attachments %}
 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
   {% for item in attachments %}
@@ -28,13 +28,35 @@
       <span class="inline-flex items-center rounded-pill px-2 py-0.5 text-xs font-medium bg-status-submitted-bg text-status-submitted-text">
         {% if item.get_kind_display %}{{ item.get_kind_display }}{% elif item.kind %}{{ item.kind }}{% else %}—{% endif %}
       </span>
-      <span class="text-xs text-muted truncate">
-        {% if item.created_at %}{{ item.created_at|date:"M d" }}{% else %}—{% endif %}
-      </span>
+      <div class="flex items-center gap-1.5">
+        <span class="text-xs text-muted truncate">
+          {% if item.created_at %}{{ item.created_at|date:"M d" }}{% else %}—{% endif %}
+        </span>
+        {% if can_delete and request_pk and not lock_delete %}
+          <button
+            type="button"
+            data-modal-open="confirm-delete-attachment-{{ item.pk }}"
+            aria-label="Delete {{ item.get_kind_display|default:item.kind }} photo"
+            title="Delete photo"
+            class="inline-flex h-6 w-6 items-center justify-center rounded-control text-muted hover:text-danger hover:bg-alert-error-bg transition-colors duration-150"
+          >
+            <i data-lucide="trash-2" class="h-3.5 w-3.5" aria-hidden="true"></i>
+          </button>
+        {% endif %}
+      </div>
     </figcaption>
   </figure>
   {% endfor %}
 </div>
+
+{% if can_delete and request_pk and not lock_delete %}
+  {% for item in attachments %}
+    {% url 'dashboard:request-attachment-delete' request_pk item.pk as delete_att_url %}
+    {% with pk_str=item.pk|stringformat:"s" %}
+      {% include "partials/confirm_modal.html" with modal_id="confirm-delete-attachment-"|add:pk_str title="Delete photo" message="Permanently delete this photo attachment? This action cannot be undone." action_url=delete_att_url confirm_label="Delete photo" tone="danger" %}
+    {% endwith %}
+  {% endfor %}
+{% endif %}
 
 <div
   id="{{ gallery_id|default:'photo-gallery' }}-modal"
