@@ -29,6 +29,7 @@ mobile/android/key.properties
 *.keystore
 *.apk
 *.aab
+release/
 
 # Editors and local folders
 .vscode/
