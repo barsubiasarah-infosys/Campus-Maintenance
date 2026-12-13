@@ -12,10 +12,16 @@ class AppConfig {
 
   static const String appName = 'CampusFix';
 
-  static const String apiBaseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://localhost:8000/api/v1',
-  );
+  static const String _envApiBaseUrl = String.fromEnvironment('API_BASE_URL');
+
+  static const String defaultReleaseApiBaseUrl =
+      'https://campusfix-api-bjjo.onrender.com/api/v1';
+
+  static const String defaultDevApiBaseUrl = 'http://localhost:8000/api/v1';
+
+  static const String apiBaseUrl = _envApiBaseUrl != ''
+      ? _envApiBaseUrl
+      : (kReleaseMode ? defaultReleaseApiBaseUrl : defaultDevApiBaseUrl);
 
   /// Returns `true` only in debug builds (`kDebugMode`) when [debugEnabled]
   /// is also `true`. Constant-folds to `false` in release builds.
